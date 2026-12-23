@@ -38,7 +38,9 @@ data class BusTicket(
     val issuedAtLabel: String,
     val issuedAtMs: Long,
     val isActive: Boolean,
-    val qrPayload: String
+    val qrPayload: String,
+    val shareId: String = "",
+    val isShared: Boolean = false
 )
 
 @Immutable

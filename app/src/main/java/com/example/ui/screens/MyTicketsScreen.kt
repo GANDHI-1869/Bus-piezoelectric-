@@ -22,13 +22,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.BusTicket
 import com.example.ui.components.PaymentMethodBadge
+import com.example.ui.components.SharedStatusBadge
 import com.example.ui.components.TelemetryCard
 import com.example.ui.theme.BatteryEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -62,6 +65,7 @@ import com.example.ui.theme.TextSecondary
 fun MyTicketsScreen(
     tickets: List<BusTicket>,
     onOpenTicketQr: (BusTicket) -> Unit,
+    onShareTicket: (BusTicket) -> Unit,
     onBookRideClicked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -186,7 +190,8 @@ fun MyTicketsScreen(
                     items(displayed, key = { it.id }) { ticket ->
                         TicketSummaryCard(
                             ticket = ticket,
-                            onClick = { onOpenTicketQr(ticket) }
+                            onClick = { onOpenTicketQr(ticket) },
+                            onShare = { onShareTicket(ticket) }
                         )
                     }
                 }
@@ -198,7 +203,8 @@ fun MyTicketsScreen(
 @Composable
 private fun TicketSummaryCard(
     ticket: BusTicket,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onShare: () -> Unit
 ) {
     TelemetryCard(
         borderColor = if (ticket.isActive) PiezoCyan.copy(alpha = 0.4f) else SlateBorder,
@@ -238,6 +244,9 @@ private fun TicketSummaryCard(
                         color = if (ticket.isActive) PiezoCyan else TextMuted
                     )
                     PaymentMethodBadge(ticket.paymentMethod)
+                    if (ticket.isShared) {
+                        SharedStatusBadge()
+                    }
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -268,6 +277,35 @@ private fun TicketSummaryCard(
                     text = if (ticket.isActive) "TAP QR" else "USED",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (ticket.isActive) PiezoCyan else TextMuted
+                )
+            }
+        }
+
+        if (ticket.isActive) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = SlateBorder)
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onShare,
+                border = BorderStroke(1.dp, PiezoCyan.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("share_ticket_${ticket.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = "Share ticket ${ticket.id}",
+                    tint = PiezoCyan,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (ticket.isShared) "Share Ticket Again" else "Share Ticket",
+                    color = PiezoCyan,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
                 )
             }
         }

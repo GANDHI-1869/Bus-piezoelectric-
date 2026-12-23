@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Recycling
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -206,6 +207,7 @@ fun SeatAvailabilityBadge(
 fun TicketQrDialog(
     ticket: BusTicket,
     onDismiss: () -> Unit,
+    onShareTicket: (() -> Unit)? = null,
     primaryActionLabel: String? = null,
     onPrimaryAction: (() -> Unit)? = null,
     secondaryActionLabel: String? = null,
@@ -245,11 +247,19 @@ fun TicketQrDialog(
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (ticket.isActive) "Valid QR Bus Ticket" else "Used Ticket",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (ticket.isActive) "Valid QR Bus Ticket" else "Used Ticket",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            if (ticket.isShared) {
+                                SharedStatusBadge()
+                            }
+                        }
                         Text(
                             text = "ID: ${ticket.id}",
                             fontFamily = JetBrainsMonoFontFamily,
@@ -352,6 +362,27 @@ fun TicketQrDialog(
 
                 Spacer(Modifier.height(14.dp))
 
+                if (onShareTicket != null && ticket.isActive) {
+                    OutlinedButton(
+                        onClick = onShareTicket,
+                        border = BorderStroke(1.dp, PiezoCyan.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("qr_dialog_share_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            tint = PiezoCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Share Ticket", color = PiezoCyan, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 if (primaryActionLabel != null && onPrimaryAction != null) {
                     Button(
                         onClick = onPrimaryAction,

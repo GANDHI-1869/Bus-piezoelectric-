@@ -1,6 +1,8 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -51,6 +53,8 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -75,6 +79,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.FirestoreRepository
+import com.example.data.TicketShareHelper
 import com.example.data.configureAppCheck
 import com.example.model.AlertSeverity
 import com.example.model.AppMode
@@ -86,6 +91,8 @@ import com.example.ui.PassengerViewModel
 import com.example.ui.TelemetryViewModel
 import com.example.ui.components.AlertToastOverlay
 import com.example.ui.components.PassengerHeader
+import com.example.ui.components.ShareTicketSheet
+import com.example.ui.components.SharedPassDialog
 import com.example.ui.components.TelemetryHeader
 import com.example.ui.components.TicketQrDialog
 import com.example.ui.screens.AiAssistantSheet
@@ -111,13 +118,17 @@ import com.example.ui.theme.TextMuted
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val pendingSharedLink = mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Configure Firebase App Check with launch Intent BEFORE setContent, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
+        handleIncomingTicketIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
@@ -125,14 +136,35 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             PiezoSolarBusTheme {
-                AppContent()
+                AppContent(
+                    sharedLinkUri = pendingSharedLink.value,
+                    onClearSharedLink = { pendingSharedLink.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingTicketIntent(intent)
+    }
+
+    private fun handleIncomingTicketIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if ("piezosolar".equals(data.scheme, ignoreCase = true) &&
+            "ticket".equals(data.host, ignoreCase = true)
+        ) {
+            pendingSharedLink.value = data
         }
     }
 }
 
 @Composable
-private fun AppContent() {
+private fun AppContent(
+    sharedLinkUri: Uri?,
+    onClearSharedLink: () -> Unit
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var isGuestMode by remember { mutableStateOf(false) }
 
@@ -149,38 +181,52 @@ private fun AppContent() {
         }
     }
 
-    when {
-        currentUser != null -> {
-            val uid = currentUser!!.uid
-            val email = currentUser!!.email
-            key(uid) {
-                SmartBusApp(
-                    currentUserId = uid,
-                    userEmail = email,
-                    isGuestMode = false,
-                    onSignInFromGuest = {}
-                )
-            }
-        }
-        isGuestMode -> {
-            key("guest") {
-                SmartBusApp(
-                    currentUserId = "guest",
-                    userEmail = null,
-                    isGuestMode = true,
-                    onSignInFromGuest = { isGuestMode = false }
-                )
-            }
-        }
-        else -> {
-            AuthScreen(
-                onAuthSuccess = {
-                    isGuestMode = false
-                    currentUser = Firebase.auth.currentUser
-                },
-                onContinueAsGuest = {
-                    isGuestMode = true
+    Box(modifier = Modifier.fillMaxSize()) {
+        when {
+            currentUser != null -> {
+                val uid = currentUser!!.uid
+                val email = currentUser!!.email
+                key(uid) {
+                    SmartBusApp(
+                        currentUserId = uid,
+                        userEmail = email,
+                        isGuestMode = false,
+                        onSignInFromGuest = {}
+                    )
                 }
+            }
+            isGuestMode -> {
+                key("guest") {
+                    SmartBusApp(
+                        currentUserId = "guest",
+                        userEmail = null,
+                        isGuestMode = true,
+                        onSignInFromGuest = { isGuestMode = false }
+                    )
+                }
+            }
+            else -> {
+                AuthScreen(
+                    onAuthSuccess = {
+                        isGuestMode = false
+                        currentUser = Firebase.auth.currentUser
+                    },
+                    onContinueAsGuest = {
+                        isGuestMode = true
+                    }
+                )
+            }
+        }
+
+        // Read-only Shared Pass View for piezosolar://ticket deep links.
+        // Rendered independently of auth/tickets so recipient passes are never modified.
+        if (sharedLinkUri != null) {
+            val parsedResult = remember(sharedLinkUri) {
+                TicketShareHelper.parseDeepLink(sharedLinkUri)
+            }
+            SharedPassDialog(
+                result = parsedResult,
+                onDismiss = onClearSharedLink
             )
         }
     }
@@ -227,6 +273,8 @@ private fun SmartBusApp(
     var appMode by remember { mutableStateOf(AppMode.PASSENGER) }
     var isAiSheetOpen by remember { mutableStateOf(false) }
     var viewingTicket by remember { mutableStateOf<BusTicket?>(null) }
+    var sharingTicket by remember { mutableStateOf<BusTicket?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(cloudFeedback) {
         cloudFeedback?.let { msg ->
@@ -308,6 +356,7 @@ private fun SmartBusApp(
     }
 
     val onOpenTicketAction: (BusTicket) -> Unit = { ticket -> viewingTicket = ticket }
+    val onShareTicketAction: (BusTicket) -> Unit = { ticket -> sharingTicket = ticket }
 
     Box(
         modifier = Modifier
@@ -399,7 +448,8 @@ private fun SmartBusApp(
                                 cameraPreset = cameraPreset,
                                 vm = vm,
                                 passengerVm = passengerVm,
-                                onShowTicketQr = onOpenTicketAction
+                                onShowTicketQr = onOpenTicketAction,
+                                onShareTicket = onShareTicketAction
                             )
                         }
                     }
@@ -506,7 +556,8 @@ private fun SmartBusApp(
                                 cameraPreset = cameraPreset,
                                 vm = vm,
                                 passengerVm = passengerVm,
-                                onShowTicketQr = onOpenTicketAction
+                                onShowTicketQr = onOpenTicketAction,
+                                onShareTicket = onShareTicketAction
                             )
                         }
                     }
@@ -553,6 +604,7 @@ private fun SmartBusApp(
             TicketQrDialog(
                 ticket = confirmed,
                 onDismiss = passengerVm::dismissConfirmation,
+                onShareTicket = { sharingTicket = confirmed },
                 primaryActionLabel = "View in My Tickets",
                 onPrimaryAction = {
                     passengerVm.dismissConfirmation()
@@ -564,19 +616,65 @@ private fun SmartBusApp(
         }
 
         // Existing Ticket Full QR Dialog (from Home or My Tickets)
-        viewingTicket?.let { ticket ->
+        viewingTicket?.let { rawTicket ->
+            val freshTicket = passengerState.tickets.firstOrNull { it.id == rawTicket.id } ?: rawTicket
             TicketQrDialog(
-                ticket = ticket,
+                ticket = freshTicket,
                 onDismiss = { viewingTicket = null },
-                primaryActionLabel = if (ticket.isActive) "Mark Ticket as Used" else null,
-                onPrimaryAction = if (ticket.isActive) {
+                onShareTicket = if (freshTicket.isActive) {
+                    { sharingTicket = freshTicket }
+                } else null,
+                primaryActionLabel = if (freshTicket.isActive) "Mark Ticket as Used" else null,
+                onPrimaryAction = if (freshTicket.isActive) {
                     {
-                        passengerVm.markTicketUsed(ticket.id)
+                        passengerVm.markTicketUsed(freshTicket.id)
                         viewingTicket = null
                     }
                 } else null
             )
         }
+
+        // Share Ticket Bottom Sheet (QR PNG Image via FileProvider + Deep Link + Clipboard Copy)
+        sharingTicket?.let { rawTicket ->
+            val freshTicket = passengerState.tickets.firstOrNull { it.id == rawTicket.id } ?: rawTicket
+            ShareTicketSheet(
+                ticket = freshTicket,
+                onShareQrImage = {
+                    val result = TicketShareHelper.shareQrImage(context, freshTicket)
+                    sharingTicket = null
+                    result.onSuccess {
+                        passengerVm.markTicketShared(freshTicket.id)
+                    }.onFailure {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Could not share QR image.")
+                        }
+                    }
+                },
+                onShareLink = {
+                    sharingTicket = null
+                    TicketShareHelper.shareTicketLink(context, freshTicket)
+                    passengerVm.markTicketShared(freshTicket.id)
+                },
+                onCopyLink = {
+                    sharingTicket = null
+                    TicketShareHelper.copyTicketLink(context, freshTicket)
+                    passengerVm.markTicketShared(freshTicket.id)
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Ticket link copied to clipboard")
+                    }
+                },
+                onDismiss = { sharingTicket = null }
+            )
+        }
+
+        // Snackbar feedback host (clipboard copy & share errors)
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
+        )
 
         // Gemini AI Bus Copilot Sheet
         if (isAiSheetOpen) {
@@ -628,7 +726,8 @@ private fun ActiveModeContent(
     cameraPreset: com.example.model.CameraPreset,
     vm: TelemetryViewModel,
     passengerVm: PassengerViewModel,
-    onShowTicketQr: (BusTicket) -> Unit
+    onShowTicketQr: (BusTicket) -> Unit,
+    onShareTicket: (BusTicket) -> Unit
 ) {
     if (appMode == AppMode.PASSENGER) {
         when (passengerTab) {
@@ -667,6 +766,7 @@ private fun ActiveModeContent(
             PassengerTab.TICKETS -> MyTicketsScreen(
                 tickets = passengerState.tickets,
                 onOpenTicketQr = onShowTicketQr,
+                onShareTicket = onShareTicket,
                 onBookRideClicked = { passengerVm.selectTab(PassengerTab.BOOK) }
             )
         }

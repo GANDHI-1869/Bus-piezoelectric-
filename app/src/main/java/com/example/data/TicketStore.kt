@@ -53,9 +53,17 @@ class TicketStore(context: Context) {
                             issuedAtLabel = obj.optString("issuedAtLabel"),
                             issuedAtMs = obj.optLong("issuedAtMs", 0L),
                             isActive = obj.optBoolean("isActive", true),
-                            qrPayload = obj.optString("qrPayload")
+                            qrPayload = obj.optString("qrPayload"),
+                            shareId = obj.optString("shareId", ""),
+                            isShared = obj.optBoolean("isShared", false)
                         )
                     )
+                }
+            }.map { ticket ->
+                if (ticket.shareId.isBlank()) {
+                    ticket.copy(shareId = TicketShareHelper.computeShareId(ticket))
+                } else {
+                    ticket
                 }
             }
         } catch (_: Exception) {
@@ -84,6 +92,8 @@ class TicketStore(context: Context) {
                     put("issuedAtMs", t.issuedAtMs)
                     put("isActive", t.isActive)
                     put("qrPayload", t.qrPayload)
+                    put("shareId", t.shareId.ifBlank { TicketShareHelper.computeShareId(t) })
+                    put("isShared", t.isShared)
                 }
             )
         }

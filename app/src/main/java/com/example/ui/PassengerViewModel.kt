@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import com.example.data.TicketShareHelper
 import com.example.data.TicketStore
 import com.example.model.BusTicket
 import com.example.model.PassengerFareCalculator
@@ -154,12 +155,15 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
             isActive = true,
             qrPayload = qrPayload
         )
+        val ticketWithShareId = ticket.copy(
+            shareId = TicketShareHelper.computeShareId(ticket)
+        )
 
         val pointsSpent = bottlesUsed * PassengerUiState.ECO_POINTS_PER_BOTTLE
         // Reward green riders with +2 eco-points per passenger on paid rides!
         val pointsEarned = if (state.paymentMethod == PaymentMethod.UPI) state.passengers * 2 else 0
         val newBalance = (state.ecoPointsBalance - pointsSpent + pointsEarned).coerceAtLeast(0)
-        val updatedTickets = listOf(ticket) + state.tickets
+        val updatedTickets = listOf(ticketWithShareId) + state.tickets
 
         store.saveTickets(updatedTickets)
         store.saveEcoPoints(newBalance)
@@ -168,9 +172,9 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
             ecoPointsBalance = newBalance,
             tickets = updatedTickets,
             barterBottlesToUse = 0,
-            confirmationTicket = ticket
+            confirmationTicket = ticketWithShareId
         )
-        return ticket
+        return ticketWithShareId
     }
 
     fun dismissConfirmation() {
@@ -183,6 +187,21 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
         }
         store.saveTickets(updated)
         _uiState.update { it.copy(tickets = updated) }
+    }
+
+    fun markTicketShared(ticketId: String) {
+        val updated = _uiState.value.tickets.map { t ->
+            if (t.id == ticketId) t.copy(isShared = true) else t
+        }
+        store.saveTickets(updated)
+        _uiState.update { state ->
+            state.copy(
+                tickets = updated,
+                confirmationTicket = state.confirmationTicket?.let { c ->
+                    if (c.id == ticketId) c.copy(isShared = true) else c
+                }
+            )
+        }
     }
 
     fun addDemoRecycledBottles(count: Int = 2) {
