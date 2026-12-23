@@ -1,0 +1,99 @@
+package com.example.data
+
+import android.content.Context
+import com.example.model.BusTicket
+import com.example.model.PaymentMethod
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Lightweight local ticket and eco-points persistence backed by app-private SharedPreferences.
+ * Works identically in both Guest Mode and signed-in sessions with zero cloud setup required.
+ */
+class TicketStore(context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun loadEcoPoints(): Int {
+        return if (prefs.contains(KEY_ECO_POINTS)) {
+            prefs.getInt(KEY_ECO_POINTS, DEFAULT_ECO_POINTS)
+        } else {
+            DEFAULT_ECO_POINTS
+        }
+    }
+
+    fun saveEcoPoints(points: Int) {
+        prefs.edit().putInt(KEY_ECO_POINTS, points.coerceAtLeast(0)).apply()
+    }
+
+    fun loadTickets(): List<BusTicket> {
+        val raw = prefs.getString(KEY_TICKETS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val method = runCatching {
+                        PaymentMethod.valueOf(obj.optString("paymentMethod", PaymentMethod.UPI.name))
+                    }.getOrDefault(PaymentMethod.UPI)
+                    add(
+                        BusTicket(
+                            id = obj.optString("id"),
+                            fromStop = obj.optString("fromStop"),
+                            fromCode = obj.optString("fromCode"),
+                            toStop = obj.optString("toStop"),
+                            toCode = obj.optString("toCode"),
+                            passengers = obj.optInt("passengers", 1),
+                            stopCount = obj.optInt("stopCount", 1),
+                            baseFareInr = obj.optInt("baseFareInr", 0),
+                            finalFareInr = obj.optInt("finalFareInr", 0),
+                            barterBottlesUsed = obj.optInt("barterBottlesUsed", 0),
+                            paymentMethod = method,
+                            paymentRef = obj.optString("paymentRef"),
+                            issuedAtLabel = obj.optString("issuedAtLabel"),
+                            issuedAtMs = obj.optLong("issuedAtMs", 0L),
+                            isActive = obj.optBoolean("isActive", true),
+                            qrPayload = obj.optString("qrPayload")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveTickets(tickets: List<BusTicket>) {
+        val arr = JSONArray()
+        tickets.forEach { t ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("fromStop", t.fromStop)
+                    put("fromCode", t.fromCode)
+                    put("toStop", t.toStop)
+                    put("toCode", t.toCode)
+                    put("passengers", t.passengers)
+                    put("stopCount", t.stopCount)
+                    put("baseFareInr", t.baseFareInr)
+                    put("finalFareInr", t.finalFareInr)
+                    put("barterBottlesUsed", t.barterBottlesUsed)
+                    put("paymentMethod", t.paymentMethod.name)
+                    put("paymentRef", t.paymentRef)
+                    put("issuedAtLabel", t.issuedAtLabel)
+                    put("issuedAtMs", t.issuedAtMs)
+                    put("isActive", t.isActive)
+                    put("qrPayload", t.qrPayload)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_TICKETS, arr.toString()).apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "piezosolar_passenger_tickets"
+        private const val KEY_TICKETS = "tickets_json"
+        private const val KEY_ECO_POINTS = "eco_points_balance"
+        private const val DEFAULT_ECO_POINTS = 35
+    }
+}

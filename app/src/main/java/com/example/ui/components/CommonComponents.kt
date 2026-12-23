@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,7 +33,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Notifications
@@ -85,12 +88,90 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 @Composable
+fun PassengerHeader(
+    title: String,
+    subtitle: String,
+    onSwitchToEngineer: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(SlateSurface)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(1.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Single-tap toggle into Operator / Engineer Mode
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = SlateSurfaceElevated,
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("toggle_app_mode_button")
+                .clickable { onSwitchToEngineer() }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Build,
+                    contentDescription = "Switch to Engineer Mode",
+                    tint = PiezoCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Operator",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PiezoCyan,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier.testTag("setup_settings_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = stringResource(R.string.cd_settings),
+                tint = TextSecondary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
 fun TelemetryHeader(
     title: String,
     subtitle: String,
     connectionState: ConnectionState,
     unreadAlertCount: Int,
     hasCriticalAlert: Boolean,
+    onSwitchToPassenger: () -> Unit,
     onOpenAi: () -> Unit,
     onOpenAlerts: () -> Unit,
     onOpenSetup: () -> Unit,
@@ -99,6 +180,7 @@ fun TelemetryHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(SlateSurface)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -123,6 +205,21 @@ fun TelemetryHeader(
                 color = TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Single-tap toggle back to Passenger App
+        IconButton(
+            onClick = onSwitchToPassenger,
+            modifier = Modifier
+                .testTag("toggle_app_mode_button")
+                .semantics { contentDescription = "Switch to Passenger Mode" }
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DirectionsBus,
+                contentDescription = "Passenger Mode",
+                tint = PiezoCyan,
+                modifier = Modifier.size(22.dp)
             )
         }
 

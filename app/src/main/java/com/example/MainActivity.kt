@@ -26,13 +26,19 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.HorizontalDivider
@@ -71,18 +77,27 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.FirestoreRepository
 import com.example.data.configureAppCheck
 import com.example.model.AlertSeverity
+import com.example.model.AppMode
 import com.example.model.AppTab
+import com.example.model.BusTicket
+import com.example.model.PassengerTab
 import com.example.ui.CloudAiViewModel
+import com.example.ui.PassengerViewModel
 import com.example.ui.TelemetryViewModel
 import com.example.ui.components.AlertToastOverlay
+import com.example.ui.components.PassengerHeader
 import com.example.ui.components.TelemetryHeader
+import com.example.ui.components.TicketQrDialog
 import com.example.ui.screens.AiAssistantSheet
 import com.example.ui.screens.AlertsHistoryDrawer
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BookTicketScreen
 import com.example.ui.screens.ConnectionSetupSheet
 import com.example.ui.screens.EnergyScreen
 import com.example.ui.screens.LoadScreen
+import com.example.ui.screens.MyTicketsScreen
 import com.example.ui.screens.OverviewScreen
+import com.example.ui.screens.PassengerHomeScreen
 import com.example.ui.screens.RouteScreen
 import com.example.ui.screens.Twin3DScreen
 import com.example.ui.screens.signOutFromFirebase
@@ -177,7 +192,8 @@ private fun SmartBusApp(
     userEmail: String?,
     isGuestMode: Boolean,
     onSignInFromGuest: () -> Unit,
-    vm: TelemetryViewModel = viewModel()
+    vm: TelemetryViewModel = viewModel(),
+    passengerVm: PassengerViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -195,7 +211,7 @@ private fun SmartBusApp(
     )
 
     val state by vm.telemetryState.collectAsStateWithLifecycle()
-    val selectedTab by vm.selectedTab.collectAsStateWithLifecycle()
+    val engineerTab by vm.selectedTab.collectAsStateWithLifecycle()
     val overlay by vm.overlayState.collectAsStateWithLifecycle()
     val cameraPreset by vm.cameraPreset.collectAsStateWithLifecycle()
     val isAlertsOpen by vm.isAlertsDrawerOpen.collectAsStateWithLifecycle()
@@ -204,7 +220,13 @@ private fun SmartBusApp(
     val alertFilter by vm.selectedAlertFilter.collectAsStateWithLifecycle()
     val cloudFeedback by cloudAiVm.cloudFeedback.collectAsStateWithLifecycle()
 
+    val passengerTab by passengerVm.selectedTab.collectAsStateWithLifecycle()
+    val passengerState by passengerVm.uiState.collectAsStateWithLifecycle()
+
+    // Passenger-first by default; single-tap toggle switches to Engineer / Judge Mode
+    var appMode by remember { mutableStateOf(AppMode.PASSENGER) }
     var isAiSheetOpen by remember { mutableStateOf(false) }
+    var viewingTicket by remember { mutableStateOf<BusTicket?>(null) }
 
     LaunchedEffect(cloudFeedback) {
         cloudFeedback?.let { msg ->
@@ -237,11 +259,18 @@ private fun SmartBusApp(
         }
     }
 
+    // Intuitive back navigation across both modes
     BackHandler(enabled = isAlertsOpen) {
         vm.closeAlertsDrawer()
     }
-    BackHandler(enabled = !isAlertsOpen && selectedTab != AppTab.OVERVIEW) {
+    BackHandler(enabled = !isAlertsOpen && appMode == AppMode.ENGINEER && engineerTab != AppTab.OVERVIEW) {
         vm.selectTab(AppTab.OVERVIEW)
+    }
+    BackHandler(enabled = !isAlertsOpen && appMode == AppMode.ENGINEER && engineerTab == AppTab.OVERVIEW) {
+        appMode = AppMode.PASSENGER
+    }
+    BackHandler(enabled = appMode == AppMode.PASSENGER && passengerTab != PassengerTab.HOME) {
+        passengerVm.selectTab(PassengerTab.HOME)
     }
 
     val unreadCount = state.alertLog.count { it.id > lastSeenAlertId }
@@ -250,20 +279,35 @@ private fun SmartBusApp(
         state.packet.battery.tempC >= 42.0 ||
         state.packet.battery.socPct <= 20
 
-    val headerTitle = when (selectedTab) {
-        AppTab.OVERVIEW -> "PiezoSolar Bus"
+    val passengerTitle = when (passengerTab) {
+        PassengerTab.HOME -> "PiezoSolar Bus"
+        PassengerTab.ROUTE -> "Live Route Map"
+        PassengerTab.BOOK -> "Book Ticket"
+        PassengerTab.TICKETS -> "My Tickets"
+    }
+    val passengerSubtitle = when (passengerTab) {
+        PassengerTab.HOME -> "Smart Eco Transit • Bus #04"
+        PassengerTab.ROUTE -> "Central Station → Tech Park"
+        PassengerTab.BOOK -> "GPay / UPI & Barter System"
+        PassengerTab.TICKETS -> "${passengerState.tickets.count { it.isActive }} active • ${passengerState.tickets.size} total"
+    }
+
+    val engineerTitle = when (engineerTab) {
+        AppTab.OVERVIEW -> "Engineer Monitor"
         AppTab.TWIN_3D -> "3D Digital Twin"
         AppTab.ENERGY -> "Energy Systems"
         AppTab.ROUTE -> "Route & GPS"
         AppTab.LOAD -> "Passenger Load"
     }
-    val headerSubtitle = when (selectedTab) {
+    val engineerSubtitle = when (engineerTab) {
         AppTab.OVERVIEW -> "Bus #04 • Hybrid Harvesting Telemetry"
         AppTab.TWIN_3D -> "Synced • ${state.packet.piezo.pulseCount} piezo pulses"
         AppTab.ENERGY -> "Solar + Piezo → BMS (${state.packet.battery.socPct}%)"
         AppTab.ROUTE -> "Corridor CS-01 → TP-06 • ${state.packet.gps.routeProgressPct}%"
         AppTab.LOAD -> "${state.packet.load.passengers}/${state.packet.load.maxCapacity} onboard • ${state.packet.load.weightKg} kg"
     }
+
+    val onOpenTicketAction: (BusTicket) -> Unit = { ticket -> viewingTicket = ticket }
 
     Box(
         modifier = Modifier
@@ -283,49 +327,79 @@ private fun SmartBusApp(
                         containerColor = SlateSurface,
                         modifier = Modifier.fillMaxHeight()
                     ) {
-                        AppTab.entries.forEach { tab ->
-                            val selected = selectedTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { vm.selectTab(tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = PiezoCyan,
-                                    selectedTextColor = PiezoCyan,
-                                    indicatorColor = SlateSurfaceHighest,
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted
-                                ),
-                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
-                            )
+                        if (appMode == AppMode.PASSENGER) {
+                            PassengerTab.entries.forEach { tab ->
+                                val selected = passengerTab == tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { passengerVm.selectTab(tab) },
+                                    icon = { Icon(passengerTabIcon(tab, selected), contentDescription = tab.label) },
+                                    label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = PiezoCyan,
+                                        selectedTextColor = PiezoCyan,
+                                        indicatorColor = SlateSurfaceHighest,
+                                        unselectedIconColor = TextMuted,
+                                        unselectedTextColor = TextMuted
+                                    ),
+                                    modifier = Modifier.testTag("pnav_${tab.name.lowercase()}")
+                                )
+                            }
+                        } else {
+                            AppTab.entries.forEach { tab ->
+                                val selected = engineerTab == tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { vm.selectTab(tab) },
+                                    icon = { Icon(engineerTabIcon(tab, selected), contentDescription = tab.label) },
+                                    label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = PiezoCyan,
+                                        selectedTextColor = PiezoCyan,
+                                        indicatorColor = SlateSurfaceHighest,
+                                        unselectedIconColor = TextMuted,
+                                        unselectedTextColor = TextMuted
+                                    ),
+                                    modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                     VerticalDivider(color = SlateBorder)
                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        TelemetryHeader(
-                            title = headerTitle,
-                            subtitle = headerSubtitle,
-                            connectionState = state.connectionState,
-                            unreadAlertCount = unreadCount,
-                            hasCriticalAlert = hasCritical,
-                            onOpenAi = { isAiSheetOpen = true },
-                            onOpenAlerts = vm::openAlertsDrawer,
-                            onOpenSetup = vm::openSetupSheet
-                        )
+                        if (appMode == AppMode.PASSENGER) {
+                            PassengerHeader(
+                                title = passengerTitle,
+                                subtitle = passengerSubtitle,
+                                onSwitchToEngineer = { appMode = AppMode.ENGINEER },
+                                onOpenSettings = vm::openSetupSheet
+                            )
+                        } else {
+                            TelemetryHeader(
+                                title = engineerTitle,
+                                subtitle = engineerSubtitle,
+                                connectionState = state.connectionState,
+                                unreadAlertCount = unreadCount,
+                                hasCriticalAlert = hasCritical,
+                                onSwitchToPassenger = { appMode = AppMode.PASSENGER },
+                                onOpenAi = { isAiSheetOpen = true },
+                                onOpenAlerts = vm::openAlertsDrawer,
+                                onOpenSetup = vm::openSetupSheet
+                            )
+                        }
                         HorizontalDivider(color = SlateBorder.copy(alpha = 0.7f))
                         Box(modifier = Modifier.weight(1f)) {
-                            TabContent(
-                                tab = selectedTab,
-                                state = state,
+                            ActiveModeContent(
+                                appMode = appMode,
+                                passengerTab = passengerTab,
+                                engineerTab = engineerTab,
+                                telemetryState = state,
+                                passengerState = passengerState,
                                 overlay = overlay,
                                 cameraPreset = cameraPreset,
-                                vm = vm
+                                vm = vm,
+                                passengerVm = passengerVm,
+                                onShowTicketQr = onOpenTicketAction
                             )
                         }
                     }
@@ -342,33 +416,54 @@ private fun SmartBusApp(
                                 tonalElevation = 0.dp,
                                 windowInsets = WindowInsets.navigationBars
                             ) {
-                                AppTab.entries.forEach { tab ->
-                                    val selected = selectedTab == tab
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { vm.selectTab(tab) },
-                                        icon = {
-                                            Icon(
-                                                imageVector = tabIcon(tab, selected),
-                                                contentDescription = tab.label
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = tab.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1
-                                            )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = PiezoCyan,
-                                            selectedTextColor = PiezoCyan,
-                                            indicatorColor = SlateSurfaceHighest,
-                                            unselectedIconColor = TextMuted,
-                                            unselectedTextColor = TextMuted
-                                        ),
-                                        modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
-                                    )
+                                if (appMode == AppMode.PASSENGER) {
+                                    PassengerTab.entries.forEach { tab ->
+                                        val selected = passengerTab == tab
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { passengerVm.selectTab(tab) },
+                                            icon = { Icon(passengerTabIcon(tab, selected), contentDescription = tab.label) },
+                                            label = {
+                                                Text(
+                                                    text = tab.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = PiezoCyan,
+                                                selectedTextColor = PiezoCyan,
+                                                indicatorColor = SlateSurfaceHighest,
+                                                unselectedIconColor = TextMuted,
+                                                unselectedTextColor = TextMuted
+                                            ),
+                                            modifier = Modifier.testTag("pnav_${tab.name.lowercase()}")
+                                        )
+                                    }
+                                } else {
+                                    AppTab.entries.forEach { tab ->
+                                        val selected = engineerTab == tab
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { vm.selectTab(tab) },
+                                            icon = { Icon(engineerTabIcon(tab, selected), contentDescription = tab.label) },
+                                            label = {
+                                                Text(
+                                                    text = tab.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = PiezoCyan,
+                                                selectedTextColor = PiezoCyan,
+                                                indicatorColor = SlateSurfaceHighest,
+                                                unselectedIconColor = TextMuted,
+                                                unselectedTextColor = TextMuted
+                                            ),
+                                            modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -379,24 +474,39 @@ private fun SmartBusApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        TelemetryHeader(
-                            title = headerTitle,
-                            subtitle = headerSubtitle,
-                            connectionState = state.connectionState,
-                            unreadAlertCount = unreadCount,
-                            hasCriticalAlert = hasCritical,
-                            onOpenAi = { isAiSheetOpen = true },
-                            onOpenAlerts = vm::openAlertsDrawer,
-                            onOpenSetup = vm::openSetupSheet
-                        )
+                        if (appMode == AppMode.PASSENGER) {
+                            PassengerHeader(
+                                title = passengerTitle,
+                                subtitle = passengerSubtitle,
+                                onSwitchToEngineer = { appMode = AppMode.ENGINEER },
+                                onOpenSettings = vm::openSetupSheet
+                            )
+                        } else {
+                            TelemetryHeader(
+                                title = engineerTitle,
+                                subtitle = engineerSubtitle,
+                                connectionState = state.connectionState,
+                                unreadAlertCount = unreadCount,
+                                hasCriticalAlert = hasCritical,
+                                onSwitchToPassenger = { appMode = AppMode.PASSENGER },
+                                onOpenAi = { isAiSheetOpen = true },
+                                onOpenAlerts = vm::openAlertsDrawer,
+                                onOpenSetup = vm::openSetupSheet
+                            )
+                        }
                         HorizontalDivider(color = SlateBorder.copy(alpha = 0.7f))
                         Box(modifier = Modifier.weight(1f)) {
-                            TabContent(
-                                tab = selectedTab,
-                                state = state,
+                            ActiveModeContent(
+                                appMode = appMode,
+                                passengerTab = passengerTab,
+                                engineerTab = engineerTab,
+                                telemetryState = state,
+                                passengerState = passengerState,
                                 overlay = overlay,
                                 cameraPreset = cameraPreset,
-                                vm = vm
+                                vm = vm,
+                                passengerVm = passengerVm,
+                                onShowTicketQr = onOpenTicketAction
                             )
                         }
                     }
@@ -404,19 +514,21 @@ private fun SmartBusApp(
             }
         }
 
-        // Visual Toast Popup Overlay for critical & warning telemetry events
-        AlertToastOverlay(
-            alert = state.activeBannerAlert,
-            onDismiss = vm::dismissToast,
-            onViewLog = {
-                vm.dismissToast()
-                vm.openAlertsDrawer()
-            },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(top = 64.dp)
-        )
+        // Visual Toast Popup Overlay shown only in Engineer / Operator Mode
+        if (appMode == AppMode.ENGINEER) {
+            AlertToastOverlay(
+                alert = state.activeBannerAlert,
+                onDismiss = vm::dismissToast,
+                onViewLog = {
+                    vm.dismissToast()
+                    vm.openAlertsDrawer()
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 64.dp)
+            )
+        }
 
         // Dedicated Slide-Over Alerts History Drawer with Cloud Archive button
         AlertsHistoryDrawer(
@@ -435,6 +547,36 @@ private fun SmartBusApp(
             onTriggerLowSoc = vm::triggerLowSocDemo,
             onTriggerOverload = vm::triggerOverloadDemo
         )
+
+        // Newly Booked QR Ticket Confirmation Dialog
+        passengerState.confirmationTicket?.let { confirmed ->
+            TicketQrDialog(
+                ticket = confirmed,
+                onDismiss = passengerVm::dismissConfirmation,
+                primaryActionLabel = "View in My Tickets",
+                onPrimaryAction = {
+                    passengerVm.dismissConfirmation()
+                    passengerVm.selectTab(PassengerTab.TICKETS)
+                },
+                secondaryActionLabel = "Done",
+                onSecondaryAction = passengerVm::dismissConfirmation
+            )
+        }
+
+        // Existing Ticket Full QR Dialog (from Home or My Tickets)
+        viewingTicket?.let { ticket ->
+            TicketQrDialog(
+                ticket = ticket,
+                onDismiss = { viewingTicket = null },
+                primaryActionLabel = if (ticket.isActive) "Mark Ticket as Used" else null,
+                onPrimaryAction = if (ticket.isActive) {
+                    {
+                        passengerVm.markTicketUsed(ticket.id)
+                        viewingTicket = null
+                    }
+                } else null
+            )
+        }
 
         // Gemini AI Bus Copilot Sheet
         if (isAiSheetOpen) {
@@ -476,44 +618,103 @@ private fun SmartBusApp(
 }
 
 @Composable
-private fun TabContent(
-    tab: AppTab,
-    state: com.example.model.TelemetryUiState,
+private fun ActiveModeContent(
+    appMode: AppMode,
+    passengerTab: PassengerTab,
+    engineerTab: AppTab,
+    telemetryState: com.example.model.TelemetryUiState,
+    passengerState: com.example.model.PassengerUiState,
     overlay: com.example.model.TwinOverlayState,
     cameraPreset: com.example.model.CameraPreset,
-    vm: TelemetryViewModel
+    vm: TelemetryViewModel,
+    passengerVm: PassengerViewModel,
+    onShowTicketQr: (BusTicket) -> Unit
 ) {
-    when (tab) {
-        AppTab.OVERVIEW -> OverviewScreen(
-            state = state,
-            onNavigate = vm::selectTab,
-            onSwitchMode = vm::switchMode,
-            onOpenAlertsDrawer = vm::openAlertsDrawer,
-            onTriggerPiezoBurst = vm::triggerPiezoBurstDemo,
-            onOpenSetup = vm::openSetupSheet
-        )
-        AppTab.TWIN_3D -> Twin3DScreen(
-            state = state,
-            overlay = overlay,
-            cameraPreset = cameraPreset,
-            onSelectPreset = vm::setCameraPreset,
-            onUpdateOverlay = vm::toggleOverlay,
-            onTriggerPiezoBurst = vm::triggerPiezoBurstDemo
-        )
-        AppTab.ENERGY -> EnergyScreen(
-            state = state,
-            onOpenAlertsDrawer = vm::openAlertsDrawer
-        )
-        AppTab.ROUTE -> RouteScreen(state = state)
-        AppTab.LOAD -> LoadScreen(
-            state = state,
-            onToggleMute = vm::toggleMute,
-            onOpenAlertsDrawer = vm::openAlertsDrawer
-        )
+    if (appMode == AppMode.PASSENGER) {
+        when (passengerTab) {
+            PassengerTab.HOME -> PassengerHomeScreen(
+                telemetryState = telemetryState,
+                passengerState = passengerState,
+                onSelectFrom = passengerVm::selectFromStop,
+                onSelectTo = passengerVm::selectToStop,
+                onSwapStops = passengerVm::swapStops,
+                onBookClicked = {
+                    passengerVm.openBookingWithRoute(
+                        passengerState.fromStopCode,
+                        passengerState.toStopCode
+                    )
+                },
+                onTrackMapClicked = { passengerVm.selectTab(PassengerTab.ROUTE) },
+                onOpenTicketsClicked = { passengerVm.selectTab(PassengerTab.TICKETS) },
+                onShowTicketQr = onShowTicketQr
+            )
+            PassengerTab.ROUTE -> RouteScreen(
+                state = telemetryState,
+                passengerMode = true
+            )
+            PassengerTab.BOOK -> BookTicketScreen(
+                stops = telemetryState.routeStops,
+                passengerState = passengerState,
+                onSelectFrom = passengerVm::selectFromStop,
+                onSelectTo = passengerVm::selectToStop,
+                onSwapStops = passengerVm::swapStops,
+                onSetPassengers = passengerVm::setPassengers,
+                onSelectPayment = { method -> passengerVm.selectPaymentMethod(method, telemetryState.routeStops) },
+                onSetBarterBottles = { count -> passengerVm.setBarterBottles(count, telemetryState.routeStops) },
+                onAddDemoBottles = { passengerVm.addDemoRecycledBottles(2) },
+                onPayAndBook = { passengerVm.bookTicket(telemetryState.routeStops) }
+            )
+            PassengerTab.TICKETS -> MyTicketsScreen(
+                tickets = passengerState.tickets,
+                onOpenTicketQr = onShowTicketQr,
+                onBookRideClicked = { passengerVm.selectTab(PassengerTab.BOOK) }
+            )
+        }
+    } else {
+        when (engineerTab) {
+            AppTab.OVERVIEW -> OverviewScreen(
+                state = telemetryState,
+                onNavigate = vm::selectTab,
+                onSwitchMode = vm::switchMode,
+                onOpenAlertsDrawer = vm::openAlertsDrawer,
+                onTriggerPiezoBurst = vm::triggerPiezoBurstDemo,
+                onOpenSetup = vm::openSetupSheet
+            )
+            AppTab.TWIN_3D -> Twin3DScreen(
+                state = telemetryState,
+                overlay = overlay,
+                cameraPreset = cameraPreset,
+                onSelectPreset = vm::setCameraPreset,
+                onUpdateOverlay = vm::toggleOverlay,
+                onTriggerPiezoBurst = vm::triggerPiezoBurstDemo
+            )
+            AppTab.ENERGY -> EnergyScreen(
+                state = telemetryState,
+                onOpenAlertsDrawer = vm::openAlertsDrawer
+            )
+            AppTab.ROUTE -> RouteScreen(
+                state = telemetryState,
+                passengerMode = false
+            )
+            AppTab.LOAD -> LoadScreen(
+                state = telemetryState,
+                onToggleMute = vm::toggleMute,
+                onOpenAlertsDrawer = vm::openAlertsDrawer
+            )
+        }
     }
 }
 
-private fun tabIcon(tab: AppTab, selected: Boolean): ImageVector {
+private fun passengerTabIcon(tab: PassengerTab, selected: Boolean): ImageVector {
+    return when (tab) {
+        PassengerTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+        PassengerTab.ROUTE -> if (selected) Icons.Rounded.Route else Icons.Outlined.Route
+        PassengerTab.BOOK -> if (selected) Icons.Rounded.QrCode2 else Icons.Outlined.QrCode2
+        PassengerTab.TICKETS -> if (selected) Icons.Rounded.ConfirmationNumber else Icons.Outlined.ConfirmationNumber
+    }
+}
+
+private fun engineerTabIcon(tab: AppTab, selected: Boolean): ImageVector {
     return when (tab) {
         AppTab.OVERVIEW -> if (selected) Icons.Rounded.Dashboard else Icons.Outlined.Dashboard
         AppTab.TWIN_3D -> if (selected) Icons.Rounded.ViewInAr else Icons.Outlined.ViewInAr

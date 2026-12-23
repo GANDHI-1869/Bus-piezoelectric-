@@ -74,6 +74,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.model.GpsPoint
+import com.example.model.PassengerFareCalculator
 import com.example.model.RouteStop
 import com.example.model.TelemetryUiState
 import com.example.ui.components.MetricStatChip
@@ -108,10 +109,16 @@ import kotlin.math.sin
 @Composable
 fun RouteScreen(
     state: TelemetryUiState,
+    passengerMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val pkt = state.packet
     val gps = pkt.gps
+    val (nextStop, etaMins) = PassengerFareCalculator.nextStopAndEta(
+        stops = state.routeStops,
+        progressPct = gps.routeProgressPct,
+        speedKmh = gps.speedKmh
+    )
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -171,14 +178,22 @@ fun RouteScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "${String.format(Locale.US, "%.4f", gps.lat)}, ${String.format(Locale.US, "%.4f", gps.lng)}",
-                                fontFamily = JetBrainsMonoFontFamily,
+                                text = if (passengerMode) {
+                                    "Next: ${nextStop?.name ?: "Terminal"}"
+                                } else {
+                                    "${String.format(Locale.US, "%.4f", gps.lat)}, ${String.format(Locale.US, "%.4f", gps.lng)}"
+                                },
+                                fontFamily = if (passengerMode) MaterialTheme.typography.bodySmall.fontFamily else JetBrainsMonoFontFamily,
                                 fontSize = 12.sp,
                                 color = TextPrimary
                             )
                         }
                         Text(
-                            text = "OPENSTREETMAP • CACHED",
+                            text = if (passengerMode) {
+                                if (etaMins <= 0) "ARRIVING NOW" else "ETA $etaMins MINS"
+                            } else {
+                                "OPENSTREETMAP • CACHED"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = PiezoCyan
                         )
@@ -186,49 +201,75 @@ fun RouteScreen(
                 }
             }
 
-            // Speed, Heading Compass & Trip Stats
+            // Passenger-friendly Next Stop / ETA / Speed OR Engineer Compass / Trip Stats
             item {
                 TelemetryCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CompassDial(
-                            headingDeg = gps.headingDeg,
-                            modifier = Modifier.size(92.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    if (passengerMode) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                MetricStatChip(
-                                    "SPEED",
-                                    "${String.format(Locale.US, "%.1f", gps.speedKmh)} km/h",
-                                    PiezoCyan,
-                                    Modifier.weight(1f)
-                                )
-                                MetricStatChip(
-                                    "HEADING",
-                                    "${gps.headingDeg.toInt()}° ${cardinalDir(gps.headingDeg)}",
-                                    RouteIndigo,
-                                    Modifier.weight(1f)
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                MetricStatChip(
-                                    "TRIP DIST",
-                                    "${String.format(Locale.US, "%.2f", state.tripDistanceKm)} km",
-                                    TextPrimary,
-                                    Modifier.weight(1f)
-                                )
-                                MetricStatChip(
-                                    "PROGRESS",
-                                    "${gps.routeProgressPct}%",
-                                    BatteryEmerald,
-                                    Modifier.weight(1f)
-                                )
+                            MetricStatChip(
+                                "NEXT STOP",
+                                nextStop?.name ?: "Terminal",
+                                TextPrimary,
+                                Modifier.weight(1.3f)
+                            )
+                            MetricStatChip(
+                                "ETA",
+                                if (etaMins <= 0) "Now" else "$etaMins min",
+                                PiezoCyan,
+                                Modifier.weight(0.7f)
+                            )
+                            MetricStatChip(
+                                "SPEED",
+                                "${String.format(Locale.US, "%.0f", gps.speedKmh)} km/h",
+                                RouteIndigo,
+                                Modifier.weight(0.85f)
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CompassDial(
+                                headingDeg = gps.headingDeg,
+                                modifier = Modifier.size(92.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MetricStatChip(
+                                        "SPEED",
+                                        "${String.format(Locale.US, "%.1f", gps.speedKmh)} km/h",
+                                        PiezoCyan,
+                                        Modifier.weight(1f)
+                                    )
+                                    MetricStatChip(
+                                        "HEADING",
+                                        "${gps.headingDeg.toInt()}° ${cardinalDir(gps.headingDeg)}",
+                                        RouteIndigo,
+                                        Modifier.weight(1f)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MetricStatChip(
+                                        "TRIP DIST",
+                                        "${String.format(Locale.US, "%.2f", state.tripDistanceKm)} km",
+                                        TextPrimary,
+                                        Modifier.weight(1f)
+                                    )
+                                    MetricStatChip(
+                                        "PROGRESS",
+                                        "${gps.routeProgressPct}%",
+                                        BatteryEmerald,
+                                        Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -285,7 +326,11 @@ fun RouteScreen(
                                     color = if (passed || isNext) TextPrimary else TextSecondary
                                 )
                                 Text(
-                                    text = "${stop.code} • ${String.format(Locale.US, "%.4f", stop.lat)}, ${String.format(Locale.US, "%.4f", stop.lng)}",
+                                    text = if (passengerMode) {
+                                        "Stop ${stop.code}"
+                                    } else {
+                                        "${stop.code} • ${String.format(Locale.US, "%.4f", stop.lat)}, ${String.format(Locale.US, "%.4f", stop.lng)}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextMuted
                                 )

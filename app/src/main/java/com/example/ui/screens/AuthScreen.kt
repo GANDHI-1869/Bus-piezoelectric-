@@ -24,10 +24,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Login
-import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material.icons.rounded.Recycling
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -272,7 +272,7 @@ fun AuthScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Hybrid Transit Telemetry • 3D Digital Twin • Gemini Copilot",
+                text = "PiezoSolar Bus — Smart Transit & Ticketing",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
@@ -282,22 +282,22 @@ fun AuthScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AuthFeatureRow(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = Icons.Rounded.DirectionsBus,
                     accent = PiezoCyan,
-                    title = "Gemini AI Bus Assistant",
-                    desc = "Streaming diagnostics, alert translation & semantic search"
+                    title = "Live Bus Tracking & ETA",
+                    desc = "See arrivals, live map location & open seats instantly"
                 )
                 AuthFeatureRow(
-                    icon = Icons.Rounded.CloudDone,
+                    icon = Icons.Rounded.ConfirmationNumber,
                     accent = BatteryEmerald,
-                    title = "Cloud Sync & Alert History",
-                    desc = "Private Firestore archive for alerts, reports & chats"
+                    title = "Instant QR Bus Tickets",
+                    desc = "Book fast with GPay / UPI and keep tickets ready offline"
                 )
                 AuthFeatureRow(
-                    icon = Icons.Rounded.ViewInAr,
+                    icon = Icons.Rounded.Recycling,
                     accent = SolarAmber,
-                    title = "Offline Telemetry & 3D Twin",
-                    desc = "Local WS server, HC-05 Bluetooth & Simulation mode"
+                    title = "Eco Barter Rewards",
+                    desc = "Redeem recyclable bottles for discounted or free rides"
                 )
             }
 
