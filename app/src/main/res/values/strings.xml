@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">PiezoSolar Bus</string>
+    <string name="cd_settings">Connection and setup settings</string>
+    <string name="cd_toggle_mute">Toggle overload sound alert</string>
+    <string name="cd_bus_3d">Interactive 3D smart bus digital twin</string>
+    <string name="cd_route_map">Interactive OpenStreetMap smart bus route map and live breadcrumb trail</string>
+    <string name="cd_compass">Bus heading compass dial</string>
+    <string name="cd_load_gauge">Passenger capacity and weight load safety gauge</string>
+    <string name="cd_battery_gauge">Battery state of charge gauge</string>
+    <string name="cd_solar_chart">Solar versus piezoelectric power contribution chart</string>
+    <string name="cd_piezo_chart">Real-time piezoelectric harvested power waveform</string>
+    <string name="cd_entry_exit_chart">Recent passenger boarding and alighting count history</string>
+</resources>

@@ -1,0 +1,63 @@
+{
+  "entities": {
+    "SavedAlert": {
+      "title": "SavedAlert",
+      "description": "Cloud-persisted critical or warning smart bus telemetry alert for a signed-in operator.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Short alert title" },
+        "message": { "type": "string", "description": "Detailed telemetry alert message" },
+        "severity": { "type": "string", "enum": ["INFO", "WARNING", "CRITICAL"], "description": "Severity level" },
+        "category": { "type": "string", "description": "Subsystem category such as Load, Battery, Link, System" },
+        "timestampLabel": { "type": "string", "description": "Human-readable HH:mm:ss event time" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "title", "message", "severity", "category", "timestampLabel", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A turn in the operator's persistent Gemini Smart Bus Assistant conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "role": { "type": "string", "enum": ["user", "model"], "description": "Message author role" },
+        "text": { "type": "string", "description": "Message text content" },
+        "modelName": { "type": "string", "description": "Optional model identifier for model messages" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "role", "text", "createdAt", "updatedAt"]
+    },
+    "AiInsight": {
+      "title": "AiInsight",
+      "description": "Structured Gemini diagnostic analysis report saved by the operator.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "riskLevel": { "type": "string", "enum": ["LOW", "MODERATE", "HIGH", "CRITICAL"], "description": "Overall risk level" },
+        "summary": { "type": "string", "description": "Executive diagnostic summary" },
+        "actions": { "type": "array", "description": "Recommended maintenance or operational actions" },
+        "energyTip": { "type": "string", "description": "Solar and piezoelectric optimization tip" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "riskLevel", "summary", "actions", "energyTip", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/saved_alerts/{alertId}": {
+      "schema": { "$ref": "SavedAlert" },
+      "description": "User-scoped saved telemetry alert history"
+    },
+    "/users/{userId}/chat_messages/{messageId}": {
+      "schema": { "$ref": "ChatMessage" },
+      "description": "User-scoped Gemini assistant conversation history"
+    },
+    "/users/{userId}/ai_insights/{insightId}": {
+      "schema": { "$ref": "AiInsight" },
+      "description": "User-scoped structured AI diagnostic reports"
+    }
+  }
+}

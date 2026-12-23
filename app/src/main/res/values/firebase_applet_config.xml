@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-piezosol-8a28dcec-893e-434b-b15f-486e430f57f6</string>
+    <string name="recaptcha_site_key" translatable="false">6LfcEE8uAAAAAGxNss7Pf7vjPRmel1CfEOo2e8R5</string>
+</resources>

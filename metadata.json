@@ -1,0 +1,6 @@
+{
+  "name": "PiezoSolar Bus",
+  "description": "Real-time telemetry monitor for a piezo-solar smart bus with local WebSocket server, Arduino Uno Bluetooth serial bridge, simulation mode, and an interactive 3D digital twin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

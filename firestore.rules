@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidSavedAlert(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+        data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.timestampLabel is string && data.timestampLabel.size() >= 1 && data.timestampLabel.size() <= 32 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.role in ['user', 'model'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 8000 &&
+        (!('modelName' in data) || data.modelName == null || (data.modelName is string && data.modelName.size() <= 80)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAiInsight(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.riskLevel in ['LOW', 'MODERATE', 'HIGH', 'CRITICAL'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1200 &&
+        data.actions is list && data.actions.size() <= 10 &&
+        (data.actions.size() == 0 || data.actions[0] is string) &&
+        data.energyTip is string && data.energyTip.size() >= 1 && data.energyTip.size() <= 800 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/saved_alerts/{alertId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(alertId);
+      allow create: if isOwner(userId) && isValidId(alertId) &&
+        incoming().keys().hasAll(['userId', 'title', 'message', 'severity', 'category', 'timestampLabel', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'message', 'severity', 'category', 'timestampLabel', 'createdAt', 'updatedAt']) &&
+        isValidSavedAlert(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(alertId) &&
+        isValidSavedAlert(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'severity', 'category', 'timestampLabel', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(alertId);
+    }
+
+    match /users/{userId}/chat_messages/{messageId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(messageId);
+      allow create: if isOwner(userId) && isValidId(messageId) &&
+        incoming().keys().hasAll(['userId', 'role', 'text', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'role', 'text', 'modelName', 'createdAt', 'updatedAt']) &&
+        isValidChatMessage(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(messageId) &&
+        isValidChatMessage(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['text', 'modelName', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+
+    match /users/{userId}/ai_insights/{insightId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(insightId);
+      allow create: if isOwner(userId) && isValidId(insightId) &&
+        incoming().keys().hasAll(['userId', 'riskLevel', 'summary', 'actions', 'energyTip', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'riskLevel', 'summary', 'actions', 'energyTip', 'createdAt', 'updatedAt']) &&
+        isValidAiInsight(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(insightId) &&
+        isValidAiInsight(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['riskLevel', 'summary', 'actions', 'energyTip', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(insightId);
+    }
+  }
+}
