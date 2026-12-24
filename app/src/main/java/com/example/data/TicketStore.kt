@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.model.BusTicket
 import com.example.model.PaymentMethod
+import com.example.model.TicketSyncStatus
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,6 +37,10 @@ class TicketStore(context: Context) {
                     val method = runCatching {
                         PaymentMethod.valueOf(obj.optString("paymentMethod", PaymentMethod.UPI.name))
                     }.getOrDefault(PaymentMethod.UPI)
+                    val syncStatus = runCatching {
+                        TicketSyncStatus.valueOf(obj.optString("syncStatus", TicketSyncStatus.LOCAL_ONLY.name))
+                    }.getOrDefault(TicketSyncStatus.LOCAL_ONLY)
+                    val rawSyncError = obj.optString("syncError", "").takeIf { it.isNotBlank() }
                     add(
                         BusTicket(
                             id = obj.optString("id"),
@@ -55,7 +60,9 @@ class TicketStore(context: Context) {
                             isActive = obj.optBoolean("isActive", true),
                             qrPayload = obj.optString("qrPayload"),
                             shareId = obj.optString("shareId", ""),
-                            isShared = obj.optBoolean("isShared", false)
+                            isShared = obj.optBoolean("isShared", false),
+                            syncStatus = syncStatus,
+                            syncError = rawSyncError
                         )
                     )
                 }
@@ -94,16 +101,35 @@ class TicketStore(context: Context) {
                     put("qrPayload", t.qrPayload)
                     put("shareId", t.shareId.ifBlank { TicketShareHelper.computeShareId(t) })
                     put("isShared", t.isShared)
+                    put("syncStatus", t.syncStatus.name)
+                    if (!t.syncError.isNullOrBlank()) {
+                        put("syncError", t.syncError)
+                    }
                 }
             )
         }
         prefs.edit().putString(KEY_TICKETS, arr.toString()).apply()
     }
 
+    fun loadWebTicketBaseUrl(): String {
+        return prefs.getString(KEY_WEB_TICKET_BASE_URL, null)
+            ?.trim()
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: TicketShareHelper.WEB_TICKET_BASE_URL
+    }
+
+    fun saveWebTicketBaseUrl(url: String) {
+        val cleaned = url.trim()
+        if (cleaned.startsWith("https://", ignoreCase = true)) {
+            prefs.edit().putString(KEY_WEB_TICKET_BASE_URL, cleaned).apply()
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "piezosolar_passenger_tickets"
         private const val KEY_TICKETS = "tickets_json"
         private const val KEY_ECO_POINTS = "eco_points_balance"
+        private const val KEY_WEB_TICKET_BASE_URL = "web_ticket_base_url"
         private const val DEFAULT_ECO_POINTS = 35
     }
 }

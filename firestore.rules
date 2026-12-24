@@ -101,5 +101,87 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['riskLevel', 'summary', 'actions', 'energyTip', 'updatedAt']);
       allow delete: if isOwner(userId) && isValidId(insightId);
     }
+
+    function isValidBusTicket(data, userId, ticketId) {
+      return data.userId is string && data.userId == userId &&
+        data.ticketId is string && data.ticketId == ticketId && data.ticketId.size() <= 32 &&
+        data.shareId is string && data.shareId.size() >= 6 && data.shareId.size() <= 24 && data.shareId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fromStop is string && data.fromStop.size() >= 1 && data.fromStop.size() <= 80 &&
+        data.fromCode is string && data.fromCode.size() >= 1 && data.fromCode.size() <= 16 &&
+        data.toStop is string && data.toStop.size() >= 1 && data.toStop.size() <= 80 &&
+        data.toCode is string && data.toCode.size() >= 1 && data.toCode.size() <= 16 &&
+        data.passengers is int && data.passengers >= 1 && data.passengers <= 6 &&
+        data.stopCount is int && data.stopCount >= 1 && data.stopCount <= 50 &&
+        data.baseFareInr is int && data.baseFareInr >= 0 && data.baseFareInr <= 10000 &&
+        data.finalFareInr is int && data.finalFareInr >= 0 && data.finalFareInr <= 10000 &&
+        data.barterBottlesUsed is int && data.barterBottlesUsed >= 0 && data.barterBottlesUsed <= 200 &&
+        data.paymentMethod in ['UPI', 'BARTER'] &&
+        data.paymentRef is string && data.paymentRef.size() >= 1 && data.paymentRef.size() <= 40 &&
+        data.issuedAtLabel is string && data.issuedAtLabel.size() >= 1 && data.issuedAtLabel.size() <= 48 &&
+        data.issuedAtMs is int && data.issuedAtMs > 0 &&
+        data.active is bool &&
+        data.shared is bool &&
+        data.qrPayload is string && data.qrPayload.size() >= 1 && data.qrPayload.size() <= 320 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublicTicketStatus(data, docId, ownerUid) {
+      return data.ownerUid is string && data.ownerUid == ownerUid &&
+        data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 32 &&
+        data.shareId is string && data.shareId.size() >= 6 && data.shareId.size() <= 24 &&
+        docId == data.ticketId + '_' + data.shareId &&
+        data.fromCode is string && data.fromCode.size() >= 1 && data.fromCode.size() <= 16 &&
+        data.toCode is string && data.toCode.size() >= 1 && data.toCode.size() <= 16 &&
+        data.status in ['ACTIVE', 'USED', 'EXPIRED'] &&
+        data.issuedAtMs is int && data.issuedAtMs > 0 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/tickets/{ticketId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(ticketId);
+      allow create: if isOwner(userId) && isValidId(ticketId) &&
+        incoming().keys().hasAll([
+          'userId', 'ticketId', 'shareId', 'fromStop', 'fromCode', 'toStop', 'toCode',
+          'passengers', 'stopCount', 'baseFareInr', 'finalFareInr', 'barterBottlesUsed',
+          'paymentMethod', 'paymentRef', 'issuedAtLabel', 'issuedAtMs', 'active', 'shared',
+          'qrPayload', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'ticketId', 'shareId', 'fromStop', 'fromCode', 'toStop', 'toCode',
+          'passengers', 'stopCount', 'baseFareInr', 'finalFareInr', 'barterBottlesUsed',
+          'paymentMethod', 'paymentRef', 'issuedAtLabel', 'issuedAtMs', 'active', 'shared',
+          'qrPayload', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidBusTicket(incoming(), userId, ticketId);
+      allow update: if isOwner(userId) && isValidId(ticketId) &&
+        isValidBusTicket(incoming(), userId, ticketId) &&
+        incoming().userId == existing().userId &&
+        incoming().ticketId == existing().ticketId &&
+        incoming().shareId == existing().shareId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'shared', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(ticketId);
+    }
+
+    // Minimal non-PII status mirror for ticket.html online validity verification.
+    // Enumeration (list) is strictly forbidden; callers must know exact ticketId_shareId.
+    match /public_tickets/{docId} {
+      allow list: if false;
+      allow get: if isValidId(docId) && docId.size() >= 10;
+      allow create: if isSignedIn() && isValidId(docId) &&
+        incoming().keys().hasAll(['ownerUid', 'ticketId', 'shareId', 'fromCode', 'toCode', 'status', 'issuedAtMs', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerUid', 'ticketId', 'shareId', 'fromCode', 'toCode', 'status', 'issuedAtMs', 'createdAt', 'updatedAt']) &&
+        isValidPublicTicketStatus(incoming(), docId, request.auth.uid);
+      allow update: if isSignedIn() && isValidId(docId) &&
+        isValidPublicTicketStatus(incoming(), docId, existing().ownerUid) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(docId) && existing().ownerUid == request.auth.uid;
+    }
   }
 }

@@ -17,6 +17,7 @@ import com.example.model.PaymentMethod
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -38,6 +39,19 @@ sealed interface SharedTicketResult {
  * shareable PNG QR ticket card rendering, cache cleanup, and native Android sharing via FileProvider.
  */
 object TicketShareHelper {
+
+    /**
+     * Default HTTPS viewer URL placeholder.
+     * Note: gen-lang-client-0835805649.web.app currently hosts another app on this shared project.
+     * Deploy /public/ticket.html to GitHub Pages / Vercel / a dedicated Firebase Hosting site and
+     * update the URL in the Share Ticket sheet (or change this constant).
+     */
+    const val WEB_TICKET_BASE_URL = "https://gen-lang-client-0835805649.web.app/ticket.html"
+
+    fun isUnconfiguredPlaceholderHost(url: String): Boolean {
+        val trimmed = url.trim().lowercase(Locale.US)
+        return trimmed.isBlank() || trimmed.contains("gen-lang-client-0835805649.web.app")
+    }
 
     private const val DEEP_LINK_SCHEME = "piezosolar"
     private const val DEEP_LINK_HOST = "ticket"
@@ -69,8 +83,42 @@ object TicketShareHelper {
         }
     }
 
+    private fun buildTicketQueryString(ticket: BusTicket): String {
+        val sid = ticket.shareId.ifBlank { computeShareId(ticket) }
+        val built = Uri.Builder()
+            .appendQueryParameter("id", ticket.id)
+            .appendQueryParameter("sid", sid)
+            .appendQueryParameter("route", "${ticket.fromCode}-${ticket.toCode}")
+            .appendQueryParameter("from", ticket.fromStop.take(MAX_PARAM_LEN))
+            .appendQueryParameter("to", ticket.toStop.take(MAX_PARAM_LEN))
+            .appendQueryParameter("seats", ticket.passengers.toString())
+            .appendQueryParameter("fare", ticket.finalFareInr.toString())
+            .appendQueryParameter("pay", ticket.paymentMethod.name)
+            .appendQueryParameter("bottles", ticket.barterBottlesUsed.toString())
+            .appendQueryParameter("ts", ticket.issuedAtMs.toString())
+            .build()
+        return built.encodedQuery.orEmpty()
+    }
+
     /**
-     * Builds a compact, safely URL-encoded shareable deep link for a bus ticket.
+     * Builds the shareable HTTPS HTML viewer URL with every query parameter URL-encoded.
+     */
+    fun buildWebTicketUrl(ticket: BusTicket, baseUrl: String = WEB_TICKET_BASE_URL): String {
+        val safeBase = baseUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: WEB_TICKET_BASE_URL
+        val cleanBase = safeBase.substringBefore("?")
+        return "$cleanBase?${buildTicketQueryString(ticket)}"
+    }
+
+    /**
+     * Builds the in-app WebView URL backed by the bundled assets/ticket.html viewer.
+     */
+    fun buildAssetPreviewUrl(ticket: BusTicket): String {
+        return "file:///android_asset/ticket.html?${buildTicketQueryString(ticket)}"
+    }
+
+    /**
+     * Builds the optional piezosolar://ticket deep link used by ticket.html's "Open in App" button.
      */
     fun buildDeepLink(ticket: BusTicket): String {
         val sid = ticket.shareId.ifBlank { computeShareId(ticket) }
@@ -91,14 +139,22 @@ object TicketShareHelper {
             .toString()
     }
 
+    fun isSupportedTicketUri(uri: Uri?): Boolean {
+        if (uri == null) return false
+        val isCustomScheme = DEEP_LINK_SCHEME.equals(uri.scheme, ignoreCase = true) &&
+            DEEP_LINK_HOST.equals(uri.host, ignoreCase = true)
+        val isHttpsTicketPage = "https".equals(uri.scheme, ignoreCase = true) &&
+            (uri.path?.endsWith("/ticket.html", ignoreCase = true) == true)
+        return isCustomScheme || isHttpsTicketPage
+    }
+
     /**
-     * Strictly validates and decodes an incoming piezosolar://ticket URI without ever throwing.
+     * Strictly validates and decodes an incoming piezosolar://ticket or https://.../ticket.html URI
+     * without ever throwing.
      */
     fun parseDeepLink(uri: Uri?): SharedTicketResult {
         if (uri == null) return SharedTicketResult.Invalid("Empty ticket link.")
-        if (!DEEP_LINK_SCHEME.equals(uri.scheme, ignoreCase = true) ||
-            !DEEP_LINK_HOST.equals(uri.host, ignoreCase = true)
-        ) {
+        if (!isSupportedTicketUri(uri)) {
             return SharedTicketResult.Invalid("Unsupported ticket link format.")
         }
 
@@ -354,14 +410,53 @@ object TicketShareHelper {
     }
 
     /**
-     * Shares a compact deep link for the ticket via the native Android share sheet.
+     * Exports a self-contained HTML pass file built from bundled assets/ticket.html with
+     * JSON-quoted query parameters preloaded so any browser opens the full ticket immediately
+     * even before deploying external web hosting.
      */
-    fun shareTicketLink(context: Context, ticket: BusTicket) {
-        val link = buildDeepLink(ticket)
+    fun shareHtmlTicketFile(context: Context, ticket: BusTicket): Result<Unit> {
+        return runCatching {
+            val sharedDir = File(context.cacheDir, SHARED_DIR_NAME).apply { mkdirs() }
+            cleanupOldCachedFiles(sharedDir)
+
+            val template = context.assets.open("ticket.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val queryLiteral = JSONObject.quote("?${buildTicketQueryString(ticket)}")
+            // Escape </script> inside JSON literal defensively
+            val safeLiteral = queryLiteral.replace("</", "<\\/")
+            val preloadTag = "<script>window.__PRELOADED_QUERY__=$safeLiteral;</script>\n</head>"
+            val renderedHtml = template.replaceFirst("</head>", preloadTag)
+
+            val safeId = ticket.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            val file = File(sharedDir, "ticket_${safeId}_${System.currentTimeMillis()}.html")
+            file.writeText(renderedHtml, Charsets.UTF_8)
+
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/html"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "PiezoSolar Bus Ticket ${ticket.id}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Share HTML Bus Pass")
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(chooser)
+        }
+    }
+
+    /**
+     * Shares an HTTPS HTML viewer URL for the ticket via the native Android share sheet.
+     * Opens directly in Chrome / any browser without requiring the app.
+     */
+    fun shareTicketLink(context: Context, ticket: BusTicket, baseUrl: String = WEB_TICKET_BASE_URL) {
+        val link = buildWebTicketUrl(ticket, baseUrl)
         val fareText = if (ticket.finalFareInr == 0) "FREE" else "₹${ticket.finalFareInr}"
         val message = "PiezoSolar Bus Shared Pass (${ticket.id})\n" +
             "${ticket.fromStop} → ${ticket.toStop} • ${ticket.passengers} seat(s) • $fareText\n" +
-            "Open pass: $link"
+            "View ticket: $link"
 
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -373,8 +468,8 @@ object TicketShareHelper {
         context.startActivity(chooser)
     }
 
-    fun copyTicketLink(context: Context, ticket: BusTicket): String {
-        val link = buildDeepLink(ticket)
+    fun copyTicketLink(context: Context, ticket: BusTicket, baseUrl: String = WEB_TICKET_BASE_URL): String {
+        val link = buildWebTicketUrl(ticket, baseUrl)
         val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cb?.setPrimaryClip(ClipData.newPlainText("PiezoSolar Bus Ticket Link", link))
         return link

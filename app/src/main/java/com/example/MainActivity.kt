@@ -95,6 +95,7 @@ import com.example.ui.components.ShareTicketSheet
 import com.example.ui.components.SharedPassDialog
 import com.example.ui.components.TelemetryHeader
 import com.example.ui.components.TicketQrDialog
+import com.example.ui.components.WebTicketPreviewDialog
 import com.example.ui.screens.AiAssistantSheet
 import com.example.ui.screens.AlertsHistoryDrawer
 import com.example.ui.screens.AuthScreen
@@ -152,9 +153,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingTicketIntent(intent: Intent?) {
         val data = intent?.data ?: return
-        if ("piezosolar".equals(data.scheme, ignoreCase = true) &&
-            "ticket".equals(data.host, ignoreCase = true)
-        ) {
+        if (TicketShareHelper.isSupportedTicketUri(data)) {
             pendingSharedLink.value = data
         }
     }
@@ -245,13 +244,15 @@ private fun SmartBusApp(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    val firestoreRepository = remember(currentUserId, isGuestMode) {
+        if (isGuestMode) null else FirestoreRepository(context.applicationContext)
+    }
+
     val cloudAiVm: CloudAiViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
             initializer {
-                CloudAiViewModel(
-                    firestoreRepository = if (isGuestMode) null else FirestoreRepository(context.applicationContext)
-                )
+                CloudAiViewModel(firestoreRepository = firestoreRepository)
             }
         }
     )
@@ -268,12 +269,20 @@ private fun SmartBusApp(
 
     val passengerTab by passengerVm.selectedTab.collectAsStateWithLifecycle()
     val passengerState by passengerVm.uiState.collectAsStateWithLifecycle()
+    val webTicketBaseUrl by passengerVm.webTicketBaseUrl.collectAsStateWithLifecycle()
+
+    LaunchedEffect(currentUserId, firestoreRepository) {
+        if (firestoreRepository != null) {
+            passengerVm.syncPendingTickets(firestoreRepository)
+        }
+    }
 
     // Passenger-first by default; single-tap toggle switches to Engineer / Judge Mode
     var appMode by remember { mutableStateOf(AppMode.PASSENGER) }
     var isAiSheetOpen by remember { mutableStateOf(false) }
     var viewingTicket by remember { mutableStateOf<BusTicket?>(null) }
     var sharingTicket by remember { mutableStateOf<BusTicket?>(null) }
+    var previewingWebTicket by remember { mutableStateOf<BusTicket?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(cloudFeedback) {
@@ -448,6 +457,7 @@ private fun SmartBusApp(
                                 cameraPreset = cameraPreset,
                                 vm = vm,
                                 passengerVm = passengerVm,
+                                firestoreRepository = firestoreRepository,
                                 onShowTicketQr = onOpenTicketAction,
                                 onShareTicket = onShareTicketAction
                             )
@@ -556,6 +566,7 @@ private fun SmartBusApp(
                                 cameraPreset = cameraPreset,
                                 vm = vm,
                                 passengerVm = passengerVm,
+                                firestoreRepository = firestoreRepository,
                                 onShowTicketQr = onOpenTicketAction,
                                 onShareTicket = onShareTicketAction
                             )
@@ -627,23 +638,48 @@ private fun SmartBusApp(
                 primaryActionLabel = if (freshTicket.isActive) "Mark Ticket as Used" else null,
                 onPrimaryAction = if (freshTicket.isActive) {
                     {
-                        passengerVm.markTicketUsed(freshTicket.id)
+                        passengerVm.markTicketUsed(freshTicket.id, firestoreRepository)
                         viewingTicket = null
                     }
                 } else null
             )
         }
 
-        // Share Ticket Bottom Sheet (QR PNG Image via FileProvider + Deep Link + Clipboard Copy)
+        // Share Ticket Bottom Sheet (Preview HTML + Share HTML File + QR PNG + Hosted Link)
         sharingTicket?.let { rawTicket ->
             val freshTicket = passengerState.tickets.firstOrNull { it.id == rawTicket.id } ?: rawTicket
             ShareTicketSheet(
                 ticket = freshTicket,
+                webTicketBaseUrl = webTicketBaseUrl,
+                onUpdateWebTicketBaseUrl = { newUrl ->
+                    val ok = passengerVm.updateWebTicketBaseUrl(newUrl)
+                    if (ok) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Hosting URL saved")
+                        }
+                    }
+                    ok
+                },
+                onPreviewWebTicket = {
+                    sharingTicket = null
+                    previewingWebTicket = freshTicket
+                },
+                onShareHtmlFile = {
+                    val result = TicketShareHelper.shareHtmlTicketFile(context, freshTicket)
+                    sharingTicket = null
+                    result.onSuccess {
+                        passengerVm.markTicketShared(freshTicket.id, firestoreRepository)
+                    }.onFailure {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Could not export HTML ticket file.")
+                        }
+                    }
+                },
                 onShareQrImage = {
                     val result = TicketShareHelper.shareQrImage(context, freshTicket)
                     sharingTicket = null
                     result.onSuccess {
-                        passengerVm.markTicketShared(freshTicket.id)
+                        passengerVm.markTicketShared(freshTicket.id, firestoreRepository)
                     }.onFailure {
                         scope.launch {
                             snackbarHostState.showSnackbar("Could not share QR image.")
@@ -652,18 +688,30 @@ private fun SmartBusApp(
                 },
                 onShareLink = {
                     sharingTicket = null
-                    TicketShareHelper.shareTicketLink(context, freshTicket)
-                    passengerVm.markTicketShared(freshTicket.id)
+                    TicketShareHelper.shareTicketLink(context, freshTicket, webTicketBaseUrl)
+                    passengerVm.markTicketShared(freshTicket.id, firestoreRepository)
                 },
                 onCopyLink = {
                     sharingTicket = null
-                    TicketShareHelper.copyTicketLink(context, freshTicket)
-                    passengerVm.markTicketShared(freshTicket.id)
+                    TicketShareHelper.copyTicketLink(context, freshTicket, webTicketBaseUrl)
+                    passengerVm.markTicketShared(freshTicket.id, firestoreRepository)
                     scope.launch {
-                        snackbarHostState.showSnackbar("Ticket link copied to clipboard")
+                        snackbarHostState.showSnackbar("Web ticket link copied to clipboard")
                     }
                 },
                 onDismiss = { sharingTicket = null }
+            )
+        }
+
+        // Instant in-app HTML ticket viewer preview (bundled assets/ticket.html)
+        previewingWebTicket?.let { ticket ->
+            WebTicketPreviewDialog(
+                ticket = ticket,
+                onOpenInAppLink = {
+                    previewingWebTicket = null
+                    viewingTicket = ticket
+                },
+                onDismiss = { previewingWebTicket = null }
             )
         }
 
@@ -726,6 +774,7 @@ private fun ActiveModeContent(
     cameraPreset: com.example.model.CameraPreset,
     vm: TelemetryViewModel,
     passengerVm: PassengerViewModel,
+    firestoreRepository: FirestoreRepository?,
     onShowTicketQr: (BusTicket) -> Unit,
     onShareTicket: (BusTicket) -> Unit
 ) {
@@ -761,13 +810,14 @@ private fun ActiveModeContent(
                 onSelectPayment = { method -> passengerVm.selectPaymentMethod(method, telemetryState.routeStops) },
                 onSetBarterBottles = { count -> passengerVm.setBarterBottles(count, telemetryState.routeStops) },
                 onAddDemoBottles = { passengerVm.addDemoRecycledBottles(2) },
-                onPayAndBook = { passengerVm.bookTicket(telemetryState.routeStops) }
+                onPayAndBook = { passengerVm.bookTicket(telemetryState.routeStops, firestoreRepository) }
             )
             PassengerTab.TICKETS -> MyTicketsScreen(
                 tickets = passengerState.tickets,
                 onOpenTicketQr = onShowTicketQr,
                 onShareTicket = onShareTicket,
-                onBookRideClicked = { passengerVm.selectTab(PassengerTab.BOOK) }
+                onBookRideClicked = { passengerVm.selectTab(PassengerTab.BOOK) },
+                onRetrySync = { ticket -> passengerVm.retrySyncTicket(ticket.id, firestoreRepository) }
             )
         }
     } else {

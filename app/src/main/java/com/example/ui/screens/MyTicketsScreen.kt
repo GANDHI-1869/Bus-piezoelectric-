@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -48,9 +49,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.BusTicket
+import com.example.model.TicketSyncStatus
 import com.example.ui.components.PaymentMethodBadge
 import com.example.ui.components.SharedStatusBadge
 import com.example.ui.components.TelemetryCard
+import com.example.ui.components.TicketSyncStatusBadge
 import com.example.ui.theme.BatteryEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PiezoCyan
@@ -67,6 +70,7 @@ fun MyTicketsScreen(
     onOpenTicketQr: (BusTicket) -> Unit,
     onShareTicket: (BusTicket) -> Unit,
     onBookRideClicked: () -> Unit,
+    onRetrySync: (BusTicket) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showActiveOnly by remember { mutableStateOf(true) }
@@ -191,7 +195,8 @@ fun MyTicketsScreen(
                         TicketSummaryCard(
                             ticket = ticket,
                             onClick = { onOpenTicketQr(ticket) },
-                            onShare = { onShareTicket(ticket) }
+                            onShare = { onShareTicket(ticket) },
+                            onRetrySync = { onRetrySync(ticket) }
                         )
                     }
                 }
@@ -204,7 +209,8 @@ fun MyTicketsScreen(
 private fun TicketSummaryCard(
     ticket: BusTicket,
     onClick: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onRetrySync: () -> Unit
 ) {
     TelemetryCard(
         borderColor = if (ticket.isActive) PiezoCyan.copy(alpha = 0.4f) else SlateBorder,
@@ -247,6 +253,7 @@ private fun TicketSummaryCard(
                     if (ticket.isShared) {
                         SharedStatusBadge()
                     }
+                    TicketSyncStatusBadge(status = ticket.syncStatus)
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -281,32 +288,65 @@ private fun TicketSummaryCard(
             }
         }
 
-        if (ticket.isActive) {
+        if (ticket.isActive || ticket.syncStatus == TicketSyncStatus.FAILED) {
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = SlateBorder)
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onShare,
-                border = BorderStroke(1.dp, PiezoCyan.copy(alpha = 0.45f)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("share_ticket_${ticket.id}")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = "Share ticket ${ticket.id}",
-                    tint = PiezoCyan,
-                    modifier = Modifier.size(17.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (ticket.isShared) "Share Ticket Again" else "Share Ticket",
-                    color = PiezoCyan,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
-                )
+                if (ticket.isActive) {
+                    OutlinedButton(
+                        onClick = onShare,
+                        border = BorderStroke(1.dp, PiezoCyan.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("share_ticket_${ticket.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share ticket ${ticket.id}",
+                            tint = PiezoCyan,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (ticket.isShared) "Share Again" else "Share Ticket",
+                            color = PiezoCyan,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (ticket.syncStatus == TicketSyncStatus.FAILED) {
+                    OutlinedButton(
+                        onClick = onRetrySync,
+                        border = BorderStroke(1.dp, SlateBorder),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("retry_sync_${ticket.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sync,
+                            contentDescription = "Retry cloud sync for ${ticket.id}",
+                            tint = PiezoCyan,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Retry Sync",
+                            color = PiezoCyan,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }

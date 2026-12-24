@@ -21,6 +21,13 @@ enum class PaymentMethod(val label: String) {
     BARTER("Barter System")
 }
 
+enum class TicketSyncStatus(val label: String) {
+    LOCAL_ONLY("Local Only"),
+    PENDING("Syncing"),
+    SYNCED("Synced"),
+    FAILED("Sync Failed")
+}
+
 @Immutable
 data class BusTicket(
     val id: String,
@@ -40,7 +47,9 @@ data class BusTicket(
     val isActive: Boolean,
     val qrPayload: String,
     val shareId: String = "",
-    val isShared: Boolean = false
+    val isShared: Boolean = false,
+    val syncStatus: TicketSyncStatus = TicketSyncStatus.LOCAL_ONLY,
+    val syncError: String? = null
 )
 
 @Immutable

@@ -44,6 +44,52 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" }
       },
       "required": ["userId", "riskLevel", "summary", "actions", "energyTip", "createdAt", "updatedAt"]
+    },
+    "BusTicket": {
+      "title": "BusTicket",
+      "description": "Cloud-synced digital bus ticket owned by a signed-in passenger.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "ticketId": { "type": "string", "description": "Human-readable ticket ID (e.g., PSB-4821)" },
+        "shareId": { "type": "string", "description": "Deterministic SHA-256 prefix for ticket sharing" },
+        "fromStop": { "type": "string" },
+        "fromCode": { "type": "string" },
+        "toStop": { "type": "string" },
+        "toCode": { "type": "string" },
+        "passengers": { "type": "integer" },
+        "stopCount": { "type": "integer" },
+        "baseFareInr": { "type": "integer" },
+        "finalFareInr": { "type": "integer" },
+        "barterBottlesUsed": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "BARTER"] },
+        "paymentRef": { "type": "string" },
+        "issuedAtLabel": { "type": "string" },
+        "issuedAtMs": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "shared": { "type": "boolean" },
+        "qrPayload": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ticketId", "shareId", "fromStop", "fromCode", "toStop", "toCode", "passengers", "stopCount", "baseFareInr", "finalFareInr", "barterBottlesUsed", "paymentMethod", "paymentRef", "issuedAtLabel", "issuedAtMs", "active", "shared", "qrPayload", "createdAt", "updatedAt"]
+    },
+    "PublicTicketStatus": {
+      "title": "PublicTicketStatus",
+      "description": "Minimal non-PII verification mirror read by ticket.html using exact ticketId_shareId key.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ticketId": { "type": "string" },
+        "shareId": { "type": "string" },
+        "fromCode": { "type": "string" },
+        "toCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "USED", "EXPIRED"] },
+        "issuedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "ticketId", "shareId", "fromCode", "toCode", "status", "issuedAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -58,6 +104,14 @@
     "/users/{userId}/ai_insights/{insightId}": {
       "schema": { "$ref": "AiInsight" },
       "description": "User-scoped structured AI diagnostic reports"
+    },
+    "/users/{userId}/tickets/{ticketId}": {
+      "schema": { "$ref": "BusTicket" },
+      "description": "User-scoped cloud-synced bus tickets"
+    },
+    "/public_tickets/{docId}": {
+      "schema": { "$ref": "PublicTicketStatus" },
+      "description": "Read-by-ID-only minimal ticket validity mirror (no list enumeration)"
     }
   }
 }

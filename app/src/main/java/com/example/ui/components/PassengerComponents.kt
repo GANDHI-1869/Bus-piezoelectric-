@@ -259,6 +259,7 @@ fun TicketQrDialog(
                             if (ticket.isShared) {
                                 SharedStatusBadge()
                             }
+                            TicketSyncStatusBadge(status = ticket.syncStatus)
                         }
                         Text(
                             text = "ID: ${ticket.id}",

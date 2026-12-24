@@ -1,7 +1,10 @@
 package com.example.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.FirestoreRepository
 import com.example.data.TicketShareHelper
 import com.example.data.TicketStore
 import com.example.model.BusTicket
@@ -10,10 +13,12 @@ import com.example.model.PassengerTab
 import com.example.model.PassengerUiState
 import com.example.model.PaymentMethod
 import com.example.model.RouteStop
+import com.example.model.TicketSyncStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,6 +39,19 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
         )
     )
     val uiState: StateFlow<PassengerUiState> = _uiState.asStateFlow()
+
+    private val _webTicketBaseUrl = MutableStateFlow(store.loadWebTicketBaseUrl())
+    val webTicketBaseUrl: StateFlow<String> = _webTicketBaseUrl.asStateFlow()
+
+    fun updateWebTicketBaseUrl(url: String): Boolean {
+        val cleaned = url.trim().substringBefore("?")
+        if (!cleaned.startsWith("https://", ignoreCase = true) || cleaned.length < 12) {
+            return false
+        }
+        store.saveWebTicketBaseUrl(cleaned)
+        _webTicketBaseUrl.value = cleaned
+        return true
+    }
 
     fun selectTab(tab: PassengerTab) {
         _selectedTab.value = tab
@@ -100,7 +118,10 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun bookTicket(stops: List<RouteStop>): BusTicket? {
+    fun bookTicket(
+        stops: List<RouteStop>,
+        firestoreRepository: FirestoreRepository? = null
+    ): BusTicket? {
         val state = _uiState.value
         val fromStop = stops.firstOrNull { it.code == state.fromStopCode } ?: return null
         val toStop = stops.firstOrNull { it.code == state.toStopCode } ?: return null
@@ -137,6 +158,11 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
             append("TS=").append(nowMs)
         }
 
+        val initialSyncStatus = if (firestoreRepository != null) {
+            TicketSyncStatus.PENDING
+        } else {
+            TicketSyncStatus.LOCAL_ONLY
+        }
         val ticket = BusTicket(
             id = ticketId,
             fromStop = fromStop.name,
@@ -153,7 +179,8 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
             issuedAtLabel = issuedLabel,
             issuedAtMs = nowMs,
             isActive = true,
-            qrPayload = qrPayload
+            qrPayload = qrPayload,
+            syncStatus = initialSyncStatus
         )
         val ticketWithShareId = ticket.copy(
             shareId = TicketShareHelper.computeShareId(ticket)
@@ -174,22 +201,98 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
             barterBottlesToUse = 0,
             confirmationTicket = ticketWithShareId
         )
+
+        if (firestoreRepository != null) {
+            Log.i(SYNC_TAG, "ticket=${ticketWithShareId.id} status=pending (uploading to Firestore)")
+            syncTicketToCloud(ticketWithShareId, firestoreRepository)
+        } else {
+            Log.i(SYNC_TAG, "ticket=${ticketWithShareId.id} status=local_only (guest mode)")
+        }
+
         return ticketWithShareId
+    }
+
+    fun retrySyncTicket(ticketId: String, firestoreRepository: FirestoreRepository?) {
+        val repo = firestoreRepository ?: return
+        val ticket = _uiState.value.tickets.firstOrNull { it.id == ticketId } ?: return
+        updateLocalSyncState(ticketId, TicketSyncStatus.PENDING, null)
+        Log.i(SYNC_TAG, "ticket=$ticketId status=pending (manual retry)")
+        syncTicketToCloud(ticket, repo)
+    }
+
+    fun syncPendingTickets(firestoreRepository: FirestoreRepository?) {
+        val repo = firestoreRepository ?: return
+        _uiState.value.tickets
+            .filter { it.syncStatus == TicketSyncStatus.PENDING || it.syncStatus == TicketSyncStatus.FAILED }
+            .forEach { ticket ->
+                syncTicketToCloud(ticket, repo)
+            }
+    }
+
+    private fun syncTicketToCloud(ticket: BusTicket, firestoreRepository: FirestoreRepository) {
+        viewModelScope.launch {
+            val result = firestoreRepository.saveTicket(ticket)
+            result.onSuccess {
+                Log.i(SYNC_TAG, "ticket=${ticket.id} status=synced")
+                updateLocalSyncState(ticket.id, TicketSyncStatus.SYNCED, null)
+            }.onFailure { err ->
+                val reason = err.localizedMessage?.take(120) ?: "Cloud write failed"
+                Log.e(SYNC_TAG, "ticket=${ticket.id} status=failed reason=$reason")
+                updateLocalSyncState(ticket.id, TicketSyncStatus.FAILED, reason)
+            }
+        }
+    }
+
+    private fun updateLocalSyncState(
+        ticketId: String,
+        status: TicketSyncStatus,
+        error: String?
+    ) {
+        val updated = _uiState.value.tickets.map { t ->
+            if (t.id == ticketId) t.copy(syncStatus = status, syncError = error) else t
+        }
+        store.saveTickets(updated)
+        _uiState.update { state ->
+            state.copy(
+                tickets = updated,
+                confirmationTicket = state.confirmationTicket?.let { c ->
+                    if (c.id == ticketId) c.copy(syncStatus = status, syncError = error) else c
+                }
+            )
+        }
     }
 
     fun dismissConfirmation() {
         _uiState.update { it.copy(confirmationTicket = null) }
     }
 
-    fun markTicketUsed(ticketId: String) {
+    fun markTicketUsed(ticketId: String, firestoreRepository: FirestoreRepository? = null) {
+        val target = _uiState.value.tickets.firstOrNull { it.id == ticketId } ?: return
         val updated = _uiState.value.tickets.map { t ->
             if (t.id == ticketId) t.copy(isActive = false) else t
         }
         store.saveTickets(updated)
         _uiState.update { it.copy(tickets = updated) }
+
+        if (firestoreRepository != null && target.syncStatus == TicketSyncStatus.SYNCED) {
+            viewModelScope.launch {
+                val sid = target.shareId.ifBlank { TicketShareHelper.computeShareId(target) }
+                firestoreRepository.updateTicketStatus(
+                    ticketId = ticketId,
+                    shareId = sid,
+                    active = false,
+                    shared = target.isShared
+                ).onSuccess {
+                    Log.i(SYNC_TAG, "ticket=$ticketId cloud_status=USED synced")
+                }.onFailure { err ->
+                    Log.w(SYNC_TAG, "ticket=$ticketId cloud_status=USED update failed: ${err.localizedMessage}")
+                }
+            }
+        }
     }
 
-    fun markTicketShared(ticketId: String) {
+    fun markTicketShared(ticketId: String, firestoreRepository: FirestoreRepository? = null) {
+        val target = _uiState.value.tickets.firstOrNull { it.id == ticketId } ?: return
         val updated = _uiState.value.tickets.map { t ->
             if (t.id == ticketId) t.copy(isShared = true) else t
         }
@@ -202,11 +305,31 @@ class PassengerViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             )
         }
+
+        if (firestoreRepository != null && target.syncStatus == TicketSyncStatus.SYNCED) {
+            viewModelScope.launch {
+                val sid = target.shareId.ifBlank { TicketShareHelper.computeShareId(target) }
+                firestoreRepository.updateTicketStatus(
+                    ticketId = ticketId,
+                    shareId = sid,
+                    active = target.isActive,
+                    shared = true
+                ).onSuccess {
+                    Log.i(SYNC_TAG, "ticket=$ticketId cloud_shared=true synced")
+                }.onFailure { err ->
+                    Log.w(SYNC_TAG, "ticket=$ticketId cloud_shared=true update failed: ${err.localizedMessage}")
+                }
+            }
+        }
     }
 
     fun addDemoRecycledBottles(count: Int = 2) {
         val newBalance = (_uiState.value.ecoPointsBalance + count * PassengerUiState.ECO_POINTS_PER_BOTTLE).coerceAtMost(200)
         store.saveEcoPoints(newBalance)
         _uiState.update { it.copy(ecoPointsBalance = newBalance) }
+    }
+
+    companion object {
+        private const val SYNC_TAG = "TicketSync"
     }
 }
