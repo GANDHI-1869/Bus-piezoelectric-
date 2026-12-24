@@ -21,6 +21,15 @@
         android:name="android.hardware.bluetooth"
         android:required="false" />
 
+    <!-- Package visibility for opening exported/local HTML files in Chrome or another browser -->
+    <queries>
+        <package android:name="com.android.chrome" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="text/html" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"

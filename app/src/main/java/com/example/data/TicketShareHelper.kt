@@ -149,6 +149,23 @@ object TicketShareHelper {
     }
 
     /**
+     * Parses route strings such as "CS-01-AA-04" (hyphenated stop codes) and "CS01-AA04"
+     * into a (fromCode, toCode) pair without rejecting valid stops.
+     */
+    private fun parseRouteCodes(route: String): Pair<String, String>? {
+        val parts = route.split("-").map { it.trim() }.filter { it.isNotEmpty() }
+        return when {
+            parts.size == 2 -> parts[0].take(12) to parts[1].take(12)
+            parts.size >= 4 && parts.size % 2 == 0 -> {
+                val mid = parts.size / 2
+                parts.subList(0, mid).joinToString("-").take(12) to
+                    parts.subList(mid, parts.size).joinToString("-").take(12)
+            }
+            else -> null
+        }
+    }
+
+    /**
      * Strictly validates and decodes an incoming piezosolar://ticket or https://.../ticket.html URI
      * without ever throwing.
      */
@@ -167,12 +184,10 @@ object TicketShareHelper {
             return SharedTicketResult.Invalid("This shared ticket link is missing required details.")
         }
 
-        val routeParts = route.split("-").filter { it.isNotBlank() }
-        if (routeParts.size != 2) {
-            return SharedTicketResult.Invalid("The shared route code is invalid.")
-        }
-        val fromCode = routeParts[0].take(12)
-        val toCode = routeParts[1].take(12)
+        val parsedRoute = parseRouteCodes(route)
+            ?: return SharedTicketResult.Invalid("The shared route code is invalid.")
+        val fromCode = parsedRoute.first
+        val toCode = parsedRoute.second
         val fromName = uri.getQueryParameter("from")?.trim()?.take(MAX_PARAM_LEN).takeUnless { it.isNullOrBlank() } ?: fromCode
         val toName = uri.getQueryParameter("to")?.trim()?.take(MAX_PARAM_LEN).takeUnless { it.isNullOrBlank() } ?: toCode
 
@@ -409,6 +424,26 @@ object TicketShareHelper {
         }
     }
 
+    private const val CHROME_PACKAGE = "com.android.chrome"
+    private const val MAX_IMPORTED_HTML_BYTES = 5L * 1024L * 1024L // 5 MB safety limit
+
+    private fun createHtmlTicketFile(context: Context, ticket: BusTicket): File {
+        val sharedDir = File(context.cacheDir, SHARED_DIR_NAME).apply { mkdirs() }
+        cleanupOldCachedFiles(sharedDir)
+
+        val template = context.assets.open("ticket.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val queryLiteral = JSONObject.quote("?${buildTicketQueryString(ticket)}")
+        // Escape </script> inside JSON literal defensively
+        val safeLiteral = queryLiteral.replace("</", "<\\/")
+        val preloadTag = "<script>window.__PRELOADED_QUERY__=$safeLiteral;</script>\n</head>"
+        val renderedHtml = template.replaceFirst("</head>", preloadTag)
+
+        val safeId = ticket.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        return File(sharedDir, "ticket_${safeId}_${System.currentTimeMillis()}.html").apply {
+            writeText(renderedHtml, Charsets.UTF_8)
+        }
+    }
+
     /**
      * Exports a self-contained HTML pass file built from bundled assets/ticket.html with
      * JSON-quoted query parameters preloaded so any browser opens the full ticket immediately
@@ -416,20 +451,7 @@ object TicketShareHelper {
      */
     fun shareHtmlTicketFile(context: Context, ticket: BusTicket): Result<Unit> {
         return runCatching {
-            val sharedDir = File(context.cacheDir, SHARED_DIR_NAME).apply { mkdirs() }
-            cleanupOldCachedFiles(sharedDir)
-
-            val template = context.assets.open("ticket.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val queryLiteral = JSONObject.quote("?${buildTicketQueryString(ticket)}")
-            // Escape </script> inside JSON literal defensively
-            val safeLiteral = queryLiteral.replace("</", "<\\/")
-            val preloadTag = "<script>window.__PRELOADED_QUERY__=$safeLiteral;</script>\n</head>"
-            val renderedHtml = template.replaceFirst("</head>", preloadTag)
-
-            val safeId = ticket.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
-            val file = File(sharedDir, "ticket_${safeId}_${System.currentTimeMillis()}.html")
-            file.writeText(renderedHtml, Charsets.UTF_8)
-
+            val file = createHtmlTicketFile(context, ticket)
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -445,6 +467,83 @@ object TicketShareHelper {
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(chooser)
         }
+    }
+
+    /**
+     * Generates a self-contained HTML ticket file and opens it directly in Chrome
+     * (falling back to the system browser chooser if Chrome is unavailable).
+     */
+    fun openHtmlTicketInChrome(context: Context, ticket: BusTicket): Result<Unit> {
+        return runCatching {
+            val file = createHtmlTicketFile(context, ticket)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            launchHtmlUriInChrome(context, uri)
+        }
+    }
+
+    /**
+     * Copies a user-selected local HTML file (from SAF OpenDocument picker) into app cache
+     * with a strict size cap, re-exposes it via FileProvider, and opens it in Chrome.
+     */
+    fun openPickedHtmlInChrome(context: Context, sourceUri: Uri): Result<Unit> {
+        return runCatching {
+            val sharedDir = File(context.cacheDir, SHARED_DIR_NAME).apply { mkdirs() }
+            cleanupOldCachedFiles(sharedDir)
+
+            val targetFile = File(sharedDir, "local_${System.currentTimeMillis()}.html")
+            var totalBytes = 0L
+            val buffer = ByteArray(8192)
+            val input = context.contentResolver.openInputStream(sourceUri)
+                ?: throw IllegalStateException("Unable to read selected HTML file.")
+            input.use { src ->
+                FileOutputStream(targetFile).use { dst ->
+                    while (true) {
+                        val read = src.read(buffer)
+                        if (read <= 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_IMPORTED_HTML_BYTES) {
+                            targetFile.delete()
+                            throw IllegalArgumentException("HTML file is too large (max 5 MB).")
+                        }
+                        dst.write(buffer, 0, read)
+                    }
+                    dst.flush()
+                }
+            }
+
+            val shareUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                targetFile
+            )
+            launchHtmlUriInChrome(context, shareUri)
+        }
+    }
+
+    private fun launchHtmlUriInChrome(context: Context, contentUri: Uri) {
+        val chromeIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "text/html")
+            setPackage(CHROME_PACKAGE)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(chromeIntent)
+            return
+        } catch (_: android.content.ActivityNotFoundException) {
+            // Fall through to generic browser / HTML viewer chooser
+        }
+
+        val fallbackIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "text/html")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(fallbackIntent, "Open HTML with Chrome / Browser")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
     }
 
     /**

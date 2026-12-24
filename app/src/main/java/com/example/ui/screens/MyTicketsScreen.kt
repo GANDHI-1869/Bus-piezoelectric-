@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
@@ -71,12 +74,20 @@ fun MyTicketsScreen(
     onShareTicket: (BusTicket) -> Unit,
     onBookRideClicked: () -> Unit,
     onRetrySync: (BusTicket) -> Unit = {},
+    onOpenLocalHtmlUri: ((android.net.Uri) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showActiveOnly by remember { mutableStateOf(true) }
     val activeTickets = remember(tickets) { tickets.filter { it.isActive } }
     val pastTickets = remember(tickets) { tickets.filter { !it.isActive } }
     val displayed = if (showActiveOnly) activeTickets else pastTickets
+    val htmlPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onOpenLocalHtmlUri?.invoke(uri)
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -92,6 +103,7 @@ fun MyTicketsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
@@ -128,6 +140,35 @@ fun MyTicketsScreen(
                     ),
                     modifier = Modifier.testTag("tickets_filter_past")
                 )
+                if (onOpenLocalHtmlUri != null) {
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = {
+                            htmlPickerLauncher.launch(arrayOf("text/html", "application/xhtml+xml"))
+                        },
+                        border = BorderStroke(1.dp, PiezoCyan.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("open_html_in_chrome_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInBrowser,
+                            contentDescription = "Open HTML file in Chrome",
+                            tint = PiezoCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Open HTML",
+                            color = PiezoCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             if (displayed.isEmpty()) {

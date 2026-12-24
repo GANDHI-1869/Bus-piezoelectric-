@@ -110,6 +110,7 @@ fun ShareTicketSheet(
     webTicketBaseUrl: String,
     onUpdateWebTicketBaseUrl: (String) -> Boolean,
     onPreviewWebTicket: () -> Unit,
+    onOpenHtmlInChrome: () -> Unit,
     onShareHtmlFile: () -> Unit,
     onShareQrImage: () -> Unit,
     onShareLink: () -> Unit,
@@ -234,23 +235,36 @@ fun ShareTicketSheet(
 
             Spacer(Modifier.height(16.dp))
 
-            // Option 1: Instant In-App Web Viewer Preview (uses bundled ticket.html)
+            // Option 1: Open HTML Pass directly in Google Chrome
             ShareActionRow(
-                title = "Preview Web Ticket",
-                subtitle = "Open ticket.html right now with live QR code & cloud check",
+                title = "Open HTML in Chrome",
+                subtitle = "Launch this self-contained ticket page straight in Chrome",
                 icon = Icons.Rounded.OpenInBrowser,
                 accent = BatteryEmerald,
                 accentBg = BatteryEmeraldDim,
+                testTag = "share_option_open_chrome",
+                onClick = onOpenHtmlInChrome
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            // Option 2: Instant In-App Ticket Preview (crash-safe native Compose)
+            ShareActionRow(
+                title = "Preview Ticket Pass",
+                subtitle = "View the pass card inside the app with live cloud status check",
+                icon = Icons.Rounded.QrCode2,
+                accent = PiezoCyan,
+                accentBg = PiezoCyanDim,
                 testTag = "share_option_preview_web",
                 onClick = onPreviewWebTicket
             )
 
             Spacer(Modifier.height(10.dp))
 
-            // Option 2: Self-contained HTML Pass File (opens in Chrome offline with zero hosting)
+            // Option 3: Self-contained HTML Pass File (share via any app)
             ShareActionRow(
                 title = "Share HTML Pass File",
-                subtitle = "Opens directly in Chrome without needing any web server",
+                subtitle = "Send a standalone .html ticket that opens in Chrome offline",
                 icon = Icons.Rounded.Description,
                 accent = PiezoCyan,
                 accentBg = PiezoCyanDim,
@@ -733,6 +747,7 @@ fun WebTicketPreviewDialog(
     ticket: BusTicket,
     onOpenInAppLink: (Uri) -> Unit,
     onDismiss: () -> Unit,
+    onOpenHtmlInChrome: (() -> Unit)? = null,
     onShareHtmlFile: (() -> Unit)? = null,
     onCopyLink: (() -> Unit)? = null
 ) {
@@ -1062,8 +1077,24 @@ fun WebTicketPreviewDialog(
                         Text("Open in PiezoSolar Bus App", fontWeight = FontWeight.Bold)
                     }
 
-                    if (onShareHtmlFile != null) {
+                    if (onOpenHtmlInChrome != null) {
+                        OutlinedButton(
+                            onClick = onOpenHtmlInChrome,
+                            border = BorderStroke(1.dp, BatteryEmerald.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("preview_open_chrome_button")
+                        ) {
+                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, tint = BatteryEmerald, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open HTML in Chrome", color = BatteryEmerald, fontWeight = FontWeight.Bold)
+                        }
                         Spacer(Modifier.height(8.dp))
+                    }
+
+                    if (onShareHtmlFile != null) {
                         OutlinedButton(
                             onClick = onShareHtmlFile,
                             border = BorderStroke(1.dp, PiezoCyan.copy(alpha = 0.45f)),

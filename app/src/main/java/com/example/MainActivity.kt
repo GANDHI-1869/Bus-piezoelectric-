@@ -366,6 +366,14 @@ private fun SmartBusApp(
 
     val onOpenTicketAction: (BusTicket) -> Unit = { ticket -> viewingTicket = ticket }
     val onShareTicketAction: (BusTicket) -> Unit = { ticket -> sharingTicket = ticket }
+    val onOpenLocalHtmlUriAction: (Uri) -> Unit = { uri ->
+        TicketShareHelper.openPickedHtmlInChrome(context, uri)
+            .onFailure { err ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(err.localizedMessage ?: "No browser found to open HTML.")
+                }
+            }
+    }
 
     Box(
         modifier = Modifier
@@ -459,7 +467,8 @@ private fun SmartBusApp(
                                 passengerVm = passengerVm,
                                 firestoreRepository = firestoreRepository,
                                 onShowTicketQr = onOpenTicketAction,
-                                onShareTicket = onShareTicketAction
+                                onShareTicket = onShareTicketAction,
+                                onOpenLocalHtmlUri = onOpenLocalHtmlUriAction
                             )
                         }
                     }
@@ -568,7 +577,8 @@ private fun SmartBusApp(
                                 passengerVm = passengerVm,
                                 firestoreRepository = firestoreRepository,
                                 onShowTicketQr = onOpenTicketAction,
-                                onShareTicket = onShareTicketAction
+                                onShareTicket = onShareTicketAction,
+                                onOpenLocalHtmlUri = onOpenLocalHtmlUriAction
                             )
                         }
                     }
@@ -664,6 +674,17 @@ private fun SmartBusApp(
                     sharingTicket = null
                     previewingWebTicket = freshTicket
                 },
+                onOpenHtmlInChrome = {
+                    val result = TicketShareHelper.openHtmlTicketInChrome(context, freshTicket)
+                    sharingTicket = null
+                    result.onSuccess {
+                        passengerVm.markTicketShared(freshTicket.id, firestoreRepository)
+                    }.onFailure { err ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "No browser found to open HTML.")
+                        }
+                    }
+                },
                 onShareHtmlFile = {
                     val result = TicketShareHelper.shareHtmlTicketFile(context, freshTicket)
                     sharingTicket = null
@@ -710,6 +731,16 @@ private fun SmartBusApp(
                 onOpenInAppLink = {
                     previewingWebTicket = null
                     viewingTicket = ticket
+                },
+                onOpenHtmlInChrome = {
+                    val result = TicketShareHelper.openHtmlTicketInChrome(context, ticket)
+                    result.onSuccess {
+                        passengerVm.markTicketShared(ticket.id, firestoreRepository)
+                    }.onFailure { err ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "No browser found to open HTML.")
+                        }
+                    }
                 },
                 onShareHtmlFile = {
                     val result = TicketShareHelper.shareHtmlTicketFile(context, ticket)
@@ -793,7 +824,8 @@ private fun ActiveModeContent(
     passengerVm: PassengerViewModel,
     firestoreRepository: FirestoreRepository?,
     onShowTicketQr: (BusTicket) -> Unit,
-    onShareTicket: (BusTicket) -> Unit
+    onShareTicket: (BusTicket) -> Unit,
+    onOpenLocalHtmlUri: (Uri) -> Unit
 ) {
     if (appMode == AppMode.PASSENGER) {
         when (passengerTab) {
@@ -834,7 +866,8 @@ private fun ActiveModeContent(
                 onOpenTicketQr = onShowTicketQr,
                 onShareTicket = onShareTicket,
                 onBookRideClicked = { passengerVm.selectTab(PassengerTab.BOOK) },
-                onRetrySync = { ticket -> passengerVm.retrySyncTicket(ticket.id, firestoreRepository) }
+                onRetrySync = { ticket -> passengerVm.retrySyncTicket(ticket.id, firestoreRepository) },
+                onOpenLocalHtmlUri = onOpenLocalHtmlUri
             )
         }
     } else {

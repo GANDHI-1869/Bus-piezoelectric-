@@ -999,14 +999,20 @@
         return;
       }
 
-      var routeParts = route.split("-").filter(Boolean);
-      if (routeParts.length !== 2) {
+      var routeParts = route.split("-").map(function (p) { return p.trim(); }).filter(Boolean);
+      var fromCode = "";
+      var toCode = "";
+      if (routeParts.length === 2) {
+        fromCode = safeText(routeParts[0], 12, "FROM");
+        toCode = safeText(routeParts[1], 12, "TO");
+      } else if (routeParts.length >= 4 && routeParts.length % 2 === 0) {
+        var mid = routeParts.length / 2;
+        fromCode = safeText(routeParts.slice(0, mid).join("-"), 12, "FROM");
+        toCode = safeText(routeParts.slice(mid).join("-"), 12, "TO");
+      } else {
         showInvalid("The shared route code in this link is invalid.");
         return;
       }
-
-      var fromCode = safeText(routeParts[0], 12, "FROM");
-      var toCode = safeText(routeParts[1], 12, "TO");
       var fromName = safeText(params.get("from"), 80, fromCode);
       var toName = safeText(params.get("to"), 80, toCode);
       var seats = clampInt(params.get("seats"), 1, 6, 1);
