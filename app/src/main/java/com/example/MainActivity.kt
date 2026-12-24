@@ -703,13 +703,30 @@ private fun SmartBusApp(
             )
         }
 
-        // Instant in-app HTML ticket viewer preview (bundled assets/ticket.html)
+        // Crash-safe native web pass preview (mirrors ticket.html with live Firestore check)
         previewingWebTicket?.let { ticket ->
             WebTicketPreviewDialog(
                 ticket = ticket,
                 onOpenInAppLink = {
                     previewingWebTicket = null
                     viewingTicket = ticket
+                },
+                onShareHtmlFile = {
+                    val result = TicketShareHelper.shareHtmlTicketFile(context, ticket)
+                    result.onSuccess {
+                        passengerVm.markTicketShared(ticket.id, firestoreRepository)
+                    }.onFailure {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Could not export HTML ticket file.")
+                        }
+                    }
+                },
+                onCopyLink = {
+                    TicketShareHelper.copyTicketLink(context, ticket, webTicketBaseUrl)
+                    passengerVm.markTicketShared(ticket.id, firestoreRepository)
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Web ticket link copied to clipboard")
+                    }
                 },
                 onDismiss = { previewingWebTicket = null }
             )

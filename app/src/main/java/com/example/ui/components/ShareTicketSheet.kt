@@ -1,11 +1,6 @@
 package com.example.ui.components
 
-import android.annotation.SuppressLint
 import android.net.Uri
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +28,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
@@ -57,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,10 +61,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,8 +73,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.R
 import com.example.data.SharedTicketResult
 import com.example.data.TicketShareHelper
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.model.BusTicket
 import com.example.model.PaymentMethod
 import com.example.model.TicketSyncStatus
@@ -719,18 +724,113 @@ private data class SyncBadgeStyle(
 )
 
 /**
- * In-app WebView preview of the exact bundled ticket.html viewer page using the ticket's
- * URL-encoded query parameters, so users can test and inspect the web ticket immediately.
+ * Crash-safe native Jetpack Compose preview mirroring public/ticket.html (white-and-green theme,
+ * scannable QR code, local formatted timestamp, live Firestore status check with offline fallback).
+ * Avoids spawning a heavy Chromium WebView renderer process inside the app.
  */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebTicketPreviewDialog(
     ticket: BusTicket,
     onOpenInAppLink: (Uri) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onShareHtmlFile: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null
 ) {
-    val assetUrl = remember(ticket.id, ticket.shareId, ticket.issuedAtMs) {
-        TicketShareHelper.buildAssetPreviewUrl(ticket)
+    val context = LocalContext.current
+    val shareId = remember(ticket.id, ticket.shareId) {
+        ticket.shareId.ifBlank { TicketShareHelper.computeShareId(ticket) }
+    }
+    val localIssuedMs = remember(ticket.issuedAtMs) {
+        if (ticket.issuedAtMs > 0L) ticket.issuedAtMs else System.currentTimeMillis()
+    }
+    val isLocallyExpired = remember(localIssuedMs) {
+        val now = System.currentTimeMillis()
+        (now - localIssuedMs) > 24L * 60L * 60L * 1000L || localIssuedMs > (now + 10L * 60L * 1000L)
+    }
+    val localFormattedTime = remember(localIssuedMs) {
+        runCatching {
+            SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(localIssuedMs))
+        }.getOrDefault(ticket.issuedAtLabel)
+    }
+
+    var cloudStatus by remember(ticket.id, shareId) { mutableStateOf<String?>(null) }
+    var isCheckingCloud by remember(ticket.id, shareId) { mutableStateOf(true) }
+
+    LaunchedEffect(ticket.id, shareId) {
+        isCheckingCloud = true
+        cloudStatus = try {
+            val dbId = context.applicationContext.getString(R.string.firestore_database_id)
+            val docId = "${ticket.id}_$shareId"
+            val snap = FirebaseFirestore.getInstance(dbId)
+                .collection("public_tickets")
+                .document(docId)
+                .get()
+                .await()
+            snap.getString("status")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        isCheckingCloud = false
+    }
+
+    val (badgeLabel, badgeFg, badgeBg, sourceLabel, noticeText) = when {
+        isCheckingCloud -> PreviewStatusStyle(
+            "CHECKING STATUS",
+            RouteIndigo,
+            RouteIndigoDim,
+            "Checking cloud database...",
+            null
+        )
+        cloudStatus == "USED" -> PreviewStatusStyle(
+            "ALREADY USED",
+            StatusCritical,
+            StatusCriticalDim,
+            "Verified via Cloud Database",
+            "This ticket has already been marked as used."
+        )
+        cloudStatus == "EXPIRED" || (cloudStatus != null && isLocallyExpired) -> PreviewStatusStyle(
+            "EXPIRED PASS",
+            StatusWarning,
+            StatusWarningDim,
+            "Verified via Cloud Database",
+            "This pass is older than 24 hours and may no longer be valid for boarding."
+        )
+        cloudStatus == "ACTIVE" -> PreviewStatusStyle(
+            "VERIFIED ACTIVE",
+            BatteryEmerald,
+            BatteryEmeraldDim,
+            "Verified via Cloud Database",
+            null
+        )
+        isLocallyExpired -> PreviewStatusStyle(
+            "EXPIRED PREVIEW",
+            StatusWarning,
+            StatusWarningDim,
+            "Offline Preview (from link)",
+            "This shared pass is older than 24 hours and may no longer be valid for boarding."
+        )
+        else -> PreviewStatusStyle(
+            "SHARED • READ-ONLY",
+            RouteIndigo,
+            RouteIndigoDim,
+            "Offline Preview (from link)",
+            null
+        )
+    }
+
+    val qrPayload = remember(ticket, localIssuedMs) {
+        buildString {
+            append("PIEZOSOLAR|SHARED|")
+            append("ID=").append(ticket.id).append('|')
+            append("FROM=").append(ticket.fromCode).append('|')
+            append("TO=").append(ticket.toCode).append('|')
+            append("SEATS=").append(ticket.passengers).append('|')
+            append("FARE=INR").append(ticket.finalFareInr).append('|')
+            append("PAY=").append(ticket.paymentMethod.name).append('|')
+            append("TS=").append(localIssuedMs)
+        }
     }
 
     Dialog(
@@ -739,65 +839,324 @@ fun WebTicketPreviewDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.95f)
+                .fillMaxWidth(0.94f)
                 .fillMaxHeight(0.88f)
                 .testTag("web_ticket_preview_dialog"),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = SlateSurface,
             border = BorderStroke(1.dp, SlateBorder),
             shadowElevation = 12.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                // Header mirroring ticket.html green gradient band
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .background(
+                            Brush.linearGradient(
+                                listOf(PiezoCyan, Color(0xFF166534))
+                            )
+                        )
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DirectionsBus,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Web Ticket Preview", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         Text(
-                            text = "ticket.html • ${ticket.id}",
+                            text = "PiezoSolar Bus",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Web Pass Preview • ${ticket.id}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close web preview", tint = Color.White)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Status & Share ID row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(badgeBg)
+                                .border(1.dp, badgeFg.copy(alpha = 0.3f), RoundedCornerShape(50))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(badgeFg)
+                            )
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeFg,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Share ID: $shareId",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             color = TextMuted
                         )
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close web preview", tint = TextSecondary)
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // QR card
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, SlateBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            QrCodeImage(
+                                payload = qrPayload,
+                                sizeDp = 190.dp,
+                                contentDescription = "Scannable shared QR code for ${ticket.id}"
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Show this QR code to the bus scanner when boarding.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // Route card
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = SlateSurfaceElevated,
+                        border = BorderStroke(1.dp, SlateBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("FROM", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                Text(ticket.fromStop, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(ticket.fromCode, fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = PiezoCyan)
+                            }
+                            Icon(
+                                Icons.Rounded.ArrowForward,
+                                contentDescription = "to",
+                                tint = PiezoCyan,
+                                modifier = Modifier.padding(horizontal = 8.dp).size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text("TO", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                Text(ticket.toStop, style = MaterialTheme.typography.titleSmall, color = TextPrimary, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(ticket.toCode, fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = PiezoCyan)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // 3-column metadata strip
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PreviewMetaCell("SEATS", "${ticket.passengers}", Modifier.weight(1f))
+                        PreviewMetaCell(
+                            "FARE",
+                            if (ticket.finalFareInr == 0) "FREE (₹0)" else "₹${ticket.finalFareInr}",
+                            Modifier.weight(1f),
+                            valueColor = PiezoCyan
+                        )
+                        PreviewMetaCell(
+                            "PAYMENT",
+                            if (ticket.paymentMethod == PaymentMethod.BARTER) "Barter" else "GPay / UPI",
+                            Modifier.weight(1f)
+                        )
+                    }
+
+                    if (ticket.barterBottlesUsed > 0) {
+                        Spacer(Modifier.height(10.dp))
+                        PreviewInfoRow("Recycled Bottles Redeemed", "${ticket.barterBottlesUsed} bottle(s)")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    PreviewInfoRow("Issued At", localFormattedTime)
+                    PreviewInfoRow("Verification Mode", sourceLabel)
+
+                    if (noticeText != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(badgeBg)
+                                .border(1.dp, badgeFg.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = badgeFg, modifier = Modifier.size(16.dp))
+                            Text(noticeText, style = MaterialTheme.typography.bodySmall, color = badgeFg)
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Button(
+                        onClick = { onOpenInAppLink(Uri.parse(TicketShareHelper.buildDeepLink(ticket))) },
+                        colors = ButtonDefaults.buttonColors(containerColor = PiezoCyan, contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("preview_open_in_app_button")
+                    ) {
+                        Text("Open in PiezoSolar Bus App", fontWeight = FontWeight.Bold)
+                    }
+
+                    if (onShareHtmlFile != null) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onShareHtmlFile,
+                            border = BorderStroke(1.dp, PiezoCyan.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("preview_share_html_button")
+                        ) {
+                            Icon(Icons.Rounded.Description, contentDescription = null, tint = PiezoCyan, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Share HTML Pass File", color = PiezoCyan, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    if (onCopyLink != null) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onCopyLink,
+                            border = BorderStroke(1.dp, SlateBorder),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("preview_copy_link_button")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Copy Web Ticket Link", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-                HorizontalDivider(color = SlateBorder)
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = false
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean {
-                                    val uri = request?.url ?: return true
-                                    return if (TicketShareHelper.isSupportedTicketUri(uri)) {
-                                        onOpenInAppLink(uri)
-                                        true
-                                    } else {
-                                        true
-                                    }
-                                }
-                            }
-                            loadUrl(assetUrl)
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
             }
+        }
+    }
+}
+
+private data class PreviewStatusStyle(
+    val label: String,
+    val fg: Color,
+    val bg: Color,
+    val source: String,
+    val notice: String?
+)
+
+@Composable
+private fun PreviewMetaCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = TextPrimary
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(13.dp),
+        color = SlateSurface,
+        border = BorderStroke(1.dp, SlateBorder)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+            Text(
+                text = value,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewInfoRow(label: String, value: String) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = SlateBorder.copy(alpha = 0.7f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End
+            )
         }
     }
 }
